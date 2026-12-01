@@ -2,6 +2,7 @@
 from math import atan2, cos, degrees, hypot, isfinite, pi, radians, sin, sqrt
 
 import jaxprop as jxp
+import numpy as np
 import plotly.graph_objects as go
 from dash import dcc, html
 from scipy.optimize import brentq
@@ -175,6 +176,32 @@ def badge(status):
     return html.Span(status.title(), className=f"status-badge {status}")
 
 
+def geometric_rows(result):
+    """Blade geometry of a geometry-only rotor (no flow solution): angles, pitch and thickness."""
+    pitch = float(result["pitch"])
+    if result.get("blade_type") == "reaction":
+        p = result["parameters"]
+        return [("Inlet metal angle [deg]", p["inlet_metal_angle_deg"]),
+                ("Outlet metal angle [deg]", p["outlet_metal_angle_deg"]),
+                ("Camber turning [deg]", p["outlet_metal_angle_deg"] - p["inlet_metal_angle_deg"]),
+                ("Half-turning location [-]", p["turning_location"]),
+                ("Turning concentration [-]", p["turning_concentration"]),
+                ("Pitch / meridional chord [-]", pitch),
+                ("Solidity c/s, true chord [-]", 1 / (pitch * cos(radians(.5 * (p["inlet_metal_angle_deg"]
+                                                                          + p["outlet_metal_angle_deg"]))))),
+                ("Natural solidity c/s, true chord [-]", p.get("solidity_chord", float("nan"))),
+                ("Max thickness / chord [-]", p["maximum_thickness"]),
+                ("Max thickness location [-]", p["maximum_thickness_location"]),
+                ("LE radius / chord [-]", p["leading_edge_radius"]),
+                ("TE thickness / chord [-]", p["trailing_edge_thickness"]),
+                ("TE wedge angle [deg]", p["trailing_edge_wedge_angle_deg"])]
+    chord = float(np.ptp(result["blade"]["x"]))
+    return [("Blade angle [deg]", result["beta_inlet"]), ("Outlet metal angle [deg]", result["beta_outlet"]),
+            ("Pitch / axial chord [-]", pitch / chord), ("Solidity c/s [-]", chord / pitch),
+            ("LE radius / chord [-]", result["blade"]["le_radius"] / chord),
+            ("TE radius / chord [-]", result["blade"]["te_radius"] / chord)]
+
+
 def card(title, subtitle, rows, status=None):
     return html.Section([
         html.Div([html.Div([html.H4(title), html.Small(subtitle)]), badge(status) if status else None],
@@ -256,12 +283,25 @@ def panel(project, registry):
                 cards.append(card("Stator", "Method of characteristics · absolute frame", stator["performance"],
                                   status))
                 stations += stator["stations"]
+            elif (config["rotor_design"].get("blade_type", "vortex") in ("reaction", "constant_passage")
+                  and "M_outlet" not in result):  # Blade computed before flow states were stored
+                kind = config["rotor_design"]["blade_type"]
+                cards.append(card("Rotor", "Geometric blade · " + ("subsonic reaction" if kind == "reaction"
+                                  else "constant passage"), geometric_rows(result), status))
+                notes.append(f"{role}: compute the rotor blade again for velocity triangles and stage statistics.")
             else:
                 coupled = stator if config.get("rotor_source") else None
                 rotor = rotor_statistics(project, row, config, result, coupled)
                 absolute = rotor["triangles"]["inlet"]["U"] is not None
                 frame = "relative and absolute frames" if absolute else "relative frame"
-                cards.append(card("Rotor", f"Vortex method · {frame}", rotor["performance"], status))
+                kind = config["rotor_design"].get("blade_type", "vortex")
+                if kind in ("reaction", "constant_passage"):
+                    cards.append(card("Rotor", "Geometric blade · ideal flow at the metal angles (zero deviation) · "
+                                      + frame, rotor["performance"], status))
+                    cards.append(card("Rotor blade", "Geometry · " + ("subsonic reaction" if kind == "reaction"
+                                      else "constant passage"), geometric_rows(result), status))
+                else:
+                    cards.append(card("Rotor", f"Vortex method · {frame}", rotor["performance"], status))
                 if coupled:
                     stations[-1]["station"] = "Stator exit / rotor inlet (1)"
                     stations += [item for item in rotor["stations"]

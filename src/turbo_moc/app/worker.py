@@ -63,7 +63,25 @@ def _run_job(request_path, request):
         action_name = "vortex blade design" if role == "rotor" and action == "nozzle" else action
         progress(f"Run {action_name} from configuration snapshot")
         if action == "nozzle":
-            if role == "rotor":
+            if role == "rotor" and config["rotor_design"].get("blade_type", "vortex") in ("reaction", "constant_passage"):
+                # Geometry-only blade: built from geometric inputs alone, no vortex solve, any inlet Mach number.
+                from turbo_moc.core.reaction_blade import geometric_rotor
+                progress("Rotor: geometric blade section", 0.3)
+                rotor = geometric_rotor(config)
+                # Flow states for the ideal statistics only (velocity triangles, work, degree of reaction): relative
+                # inlet Mach number and the relative exit Mach number reached at the exit condition. The geometry
+                # does not use them.
+                from turbo_moc.configuration.rotor import vortex_parameters
+                states = vortex_parameters(solver_parameters(config["rotor_design"], rotor=True))
+                rotor.update({name: states[name] for name in ("fluid_name", "P0_rel", "T0_rel", "M_inlet", "M_outlet")},
+                             Q0_rel=states.get("Q0_rel", float("nan")))
+                flow.write_json(folder / "rotor_result.json", rotor)
+                from turbo_moc.app.blade_counts import native_passage, sizing
+                progress("Rotor: natural passage sizing", 0.9)
+                result = {"reference": handle, "rotor_summary": {
+                    name: rotor[name] for name in ("beta_inlet", "beta_outlet", "pitch")},
+                    "blade_sizing": sizing(config, native_passage(config, rotor))}
+            elif role == "rotor":
                 from turbo_moc.core.vortex_blade import design_rotor_vortex_blade
                 from turbo_moc.app.rotor_inlet import require_supersonic_inlet
                 require_supersonic_inlet(config)

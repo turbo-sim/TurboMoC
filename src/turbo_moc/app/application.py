@@ -102,8 +102,19 @@ OUTLET_OPTIONS = [{"label": "Static pressure", "value": "pressure"},
                   {"label": "Mach number", "value": "mach"}]
 
 
+ROTOR_BLADE_OPTIONS = [
+    {"label": "Vortex · MoC transitions", "value": "vortex"},
+    {"label": "Vortex · straight transitions", "value": "vortex_straight_transition"},
+    {"label": "Vortex · arc transitions", "value": "vortex_arc_transition"},
+    {"label": "Impulse · constant passage, matched", "value": "impulse_constant_passage"},
+    {"label": "Impulse · thin arc, matched", "value": "impulse_thin_arc"},
+    {"label": "Impulse · constant passage", "value": "constant_passage"},
+    {"label": "Reaction · subsonic", "value": "reaction"}]
+
+
 ROTOR_OUTLET_OPTIONS = [{"label": "Relative exit Mach number", "value": "mach"},
-                        {"label": "Static backpressure", "value": "pressure"}]
+                        {"label": "Static backpressure", "value": "pressure"},
+                        {"label": "Degree of reaction", "value": "reaction"}]
 
 
 def outlet_controls(parameters, row_id, section="method_of_characteristics"):
@@ -114,7 +125,8 @@ def outlet_controls(parameters, row_id, section="method_of_characteristics"):
     def field(name, label, key):
         return html.Div(html.Label([html.Span(label), dcc.Input(
             id={"type": "parameter", "row": row_id, "path": f"{section}.{key}"},
-            value=parameters.get(key), type="number", debounce=True, step="any")], className="control"),
+            value=parameters.get(key, 0.5 if key == "degree_of_reaction" else None), type="number", debounce=True,
+            step="any")], className="control"),
             id={"type": kind, "row": row_id, "condition": name},
             style={} if condition == name else {"display": "none"})
 
@@ -128,7 +140,8 @@ def outlet_controls(parameters, row_id, section="method_of_characteristics"):
             clearable=False, searchable=False)], className="control", title=title),
         field("pressure", "Exit static pressure [Pa]", "p_back"),
         field("mach", "Relative exit Mach number [-]" if rotor else "Exit Mach number [-]",
-              "M_outlet" if rotor else "exit_mach")])
+              "M_outlet" if rotor else "exit_mach"),
+        *([field("reaction", "Degree of reaction [-]", "degree_of_reaction")] if rotor else [])])
 
 
 def number_field(row_id, path, label, value, kind=None):
@@ -265,6 +278,9 @@ def controls(value, prefix, row_id, *, hidden_paths=()):
                 {"label": "Symmetric (mirrored nozzle wall)", "value": "full"},
                 {"label": "Asymmetric (circular-arc pressure side)", "value": "semi"}],
                 value=item, clearable=False, searchable=False)
+        elif path == "rotor_design.blade_type":
+            widget = dcc.Dropdown(id=identifier, options=ROTOR_BLADE_OPTIONS, value=item, clearable=False,
+                                  searchable=False, className="blade-type-dropdown", optionHeight=30)
         elif name == "extension_type" and prefix.startswith("flow_domain."):
             widget = dcc.Dropdown(id=identifier, options=[
                 {"label": "Smooth B-spline", "value": "bspline"},
@@ -317,6 +333,79 @@ def group(title, children):
     return html.Details([html.Summary(title), *children], open=True, className="field-group")
 
 
+# Inputs each rotor blade type actually uses (user 2026-11-26: show only those). None = every vortex input.
+EDGE_FIELDS = {"num_points", "le_te_ratio", "le_wedge_half_angle", "le_round_tip", "le_ellipse_ratio",
+               "te_ellipse_ratio"}
+BLADE_FIELDS = {"reaction": set(), "constant_passage": EDGE_FIELDS}
+# Geometric blades: the inlet state and exit condition feed only the ideal statistics; the inlet flow angle input is
+# hidden (their metal angle sets it). No group is hidden for them any more.
+GEOMETRIC_BLADES = {"reaction", "constant_passage"}
+FLOW_FREE_BLADES = set()
+
+
+def blade_field_visible(kind, name):
+    used = BLADE_FIELDS.get(kind)
+    if used is not None:
+        return name in used
+    return name != "impulse_thickness" or kind == "impulse_thin_arc"
+
+
+def rotor_blade_fields(design, row_id):
+    """Vortex-solver inputs, each shown only for the blade types that read it."""
+    kind = design.get("blade_type", "vortex")
+    skip = {*ROTOR_INLET_FIELDS, *INLET_FIELDS, "outlet_condition", "p_back", "M_outlet", "degree_of_reaction", "blade_type",
+            "reaction", "constant_passage"}
+    return [html.Div(controls({name: value}, "rotor_design", row_id),
+                     id={"type": "rotor-field", "row": row_id, "field": name},
+                     style={} if blade_field_visible(kind, name) else {"display": "none"})
+            for name, value in design.items() if name not in skip]
+
+
+def flow_group(component, row_id, kind, part):
+    """Outlet condition: hidden for blades built from geometry alone. The inlet group stays (coupling selector and
+    rotor speed); its manual thermodynamic fields are hidden by rotor_inlet_display for those blades."""
+    return html.Div(component, id={"type": "rotor-flow-group", "row": row_id, "part": part},
+                    style={"display": "none"} if kind in FLOW_FREE_BLADES and part == "outlet" else {})
+
+
+COUPLED_ANGLE = {"reaction": "inlet_metal_angle_deg", "constant_passage": "blade_angle_deg"}
+
+
+def geometric_blade_groups(design, row_id, coupled=False):
+    """Parameter groups of the geometry-only rotor blades, always mounted and shown for the selected type.
+
+    Saved values are shown, else the defaults. Hidden groups are ignored on edit (workflow.edited_project), so a
+    vortex row never gains these inputs and keeps its job identities. With the inlet coupled to the stator exit,
+    the inlet angle comes from the velocity triangle: its manual field is hidden (kept for the manual inlet).
+    """
+    from turbo_moc.core.reaction_blade import GEOMETRIC_BLADE_TYPES
+    selected = design.get("blade_type", "vortex")
+    titles = {"reaction": "Reaction blade (TurboDash camberline, NACA thickness; lengths / meridional chord, "
+                          "TurboDash angles)",
+              "constant_passage": "Constant-passage blade (geometry only)"}
+    notes = {"reaction": "Inlet metal angle: relative inflow angle of the stator velocity triangle "
+                         "(TurboDash convention, minus beta_rel).",
+             "constant_passage": "Blade angle: relative inflow angle of the stator velocity triangle (beta_rel)."}
+    groups = []
+    for kind, defaults in GEOMETRIC_BLADE_TYPES.items():
+        values = {**defaults, **(design.get(kind) or {})}
+        angle = COUPLED_ANGLE[kind]
+        children = []
+        for name, value in values.items():
+            control = controls({name: value}, f"rotor_design.{kind}", row_id)
+            if name == angle:
+                control = [html.Div(control, id={"type": "coupled-angle", "row": row_id, "kind": kind},
+                                    style={"display": "none"} if coupled else {}),
+                           html.Small(notes[kind], id={"type": "coupled-angle-note", "row": row_id, "kind": kind},
+                                      className="coupled-angle-note",
+                                      style={} if coupled else {"display": "none"})]
+            children += control
+        groups.append(html.Div(group(titles[kind], children),
+                               id={"type": "geometric-blade", "row": row_id, "kind": kind},
+                               style={} if selected == kind else {"display": "none"}))
+    return groups
+
+
 def rotor_inlet_controls(geometry, row_id, combined):
     """Keep manual values mounted while coupled values use separate read-only cells.
 
@@ -329,11 +418,16 @@ def rotor_inlet_controls(geometry, row_id, combined):
     for name, label in ROTOR_INLET_FIELDS.items():
         if name in ("fluid_name", "P0_rel", "T0_rel"):
             continue
-        manual.append(html.Label([html.Span(label), dcc.Input(
+        control = html.Label([html.Span(label), dcc.Input(
             id={"type": "parameter", "row": row_id, "path": f"rotor_design.{name}"},
             value=geometry["rotor_design"][name],
             type="text" if name == "fluid_name" else "number", debounce=True,
-            step="any")], className="control"))
+            step="any")], className="control")
+        if name == "beta_inlet":  # Set by the metal angle for geometric blades
+            control = html.Div(control, id={"type": "rotor-beta-inlet", "row": row_id},
+                               style={"display": "none"} if geometry["rotor_design"].get("blade_type", "vortex")
+                               in GEOMETRIC_BLADES else {})
+        manual.append(control)
     return group("Rotor inlet state", [
         html.Label([html.Span("Inlet conditions"), dcc.Dropdown(
             id={"type": "parameter", "row": row_id, "path": "inlet_coupling.mode"},
@@ -454,12 +548,15 @@ def sidebar(project):
             fields.insert(1, outlet_controls(geometry["method_of_characteristics"], identifier))
             fields.append(flow_domain_controls(project, row))
         else:
-            fields = [rotor_inlet_controls(geometry, identifier,
-                    project["machine"]["design_mode"] == "stator_rotor"),
-                group("Vortex blade design", controls({k: v for k, v in geometry["rotor_design"].items()
-                    if k not in {*ROTOR_INLET_FIELDS, *INLET_FIELDS, "outlet_condition", "p_back", "M_outlet"}},
-                    "rotor_design", identifier)),
-                outlet_controls(geometry["rotor_design"], identifier, "rotor_design"),
+            kind = geometry["rotor_design"].get("blade_type", "vortex")
+            fields = [flow_group(rotor_inlet_controls(geometry, identifier,
+                    project["machine"]["design_mode"] == "stator_rotor"), identifier, kind, "inlet"),
+                group("Rotor blade design", controls({"blade_type": kind}, "rotor_design", identifier)
+                    + rotor_blade_fields(geometry["rotor_design"], identifier)
+                    + geometric_blade_groups(geometry["rotor_design"], identifier,
+                                             geometry["inlet_coupling"]["mode"] == "stator_exit")),
+                flow_group(outlet_controls(geometry["rotor_design"], identifier, "rotor_design"), identifier, kind,
+                           "outlet"),
                 group("Linear cascade definition" if family == "linear" else "Meridional channel definition",
                     meridional_controls(geometry["meridional_channel"], identifier)),
                 flow_domain_controls(project, row)]
@@ -1078,7 +1175,9 @@ def create_app(config_file=None, output_dir=None):
                 inlet_alerts.append([])
                 continue
             coupled = row["geometry"]["inlet_coupling"]["mode"] == "stator_exit"
-            manual_styles.append({"display": "none"} if coupled else {})
+            # Geometric blades need no thermodynamic inlet: the coupling selector and speed stay, these hide
+            geometric = row["geometry"].get("rotor_design", {}).get("blade_type", "vortex") in FLOW_FREE_BLADES
+            manual_styles.append({"display": "none"} if coupled or geometric else {})
             computed_styles.append({} if coupled else {"display": "none"})
             speed_styles.append({} if coupled else {"display": "none"})
             values, message = {}, (
@@ -1143,12 +1242,39 @@ def create_app(config_file=None, output_dir=None):
         hidden = {"display": "none"}
         return ({}, hidden) if condition != "mach" else (hidden, {})
 
+    @app.callback(Output({"type": "geometric-blade", "row": MATCH, "kind": ALL}, "style"),
+        Input({"type": "parameter", "row": MATCH, "path": "rotor_design.blade_type"}, "value"),
+        State({"type": "geometric-blade", "row": MATCH, "kind": ALL}, "id"))
+    def geometric_blade_visibility(blade_type, identifiers):
+        return [{} if item["kind"] == blade_type else {"display": "none"} for item in identifiers]
+
+    @app.callback(Output({"type": "coupled-angle", "row": MATCH, "kind": ALL}, "style"),
+        Output({"type": "coupled-angle-note", "row": MATCH, "kind": ALL}, "style"),
+        Input({"type": "parameter", "row": MATCH, "path": "inlet_coupling.mode"}, "value"),
+        State({"type": "coupled-angle", "row": MATCH, "kind": ALL}, "id"))
+    def coupled_angle_visibility(mode, identifiers):
+        coupled = mode == "stator_exit"
+        hidden = {"display": "none"}
+        return ([hidden if coupled else {} for _ in identifiers], [{} if coupled else hidden for _ in identifiers])
+
+    @app.callback(Output({"type": "rotor-field", "row": MATCH, "field": ALL}, "style"),
+        Output({"type": "rotor-flow-group", "row": MATCH, "part": ALL}, "style"),
+        Output({"type": "rotor-beta-inlet", "row": MATCH}, "style"),
+        Input({"type": "parameter", "row": MATCH, "path": "rotor_design.blade_type"}, "value"),
+        State({"type": "rotor-field", "row": MATCH, "field": ALL}, "id"),
+        State({"type": "rotor-flow-group", "row": MATCH, "part": ALL}, "id"))
+    def rotor_field_visibility(blade_type, fields, groups):
+        hidden = {"display": "none"}
+        return ([{} if blade_field_visible(blade_type, item["field"]) else hidden for item in fields],
+                [hidden if blade_type in FLOW_FREE_BLADES and item["part"] == "outlet" else {} for item in groups],
+                hidden if blade_type in GEOMETRIC_BLADES else {})
+
     @app.callback(Output({"type": "rotor-outlet-field", "row": MATCH, "condition": "pressure"}, "style"),
         Output({"type": "rotor-outlet-field", "row": MATCH, "condition": "mach"}, "style"),
+        Output({"type": "rotor-outlet-field", "row": MATCH, "condition": "reaction"}, "style"),
         Input({"type": "parameter", "row": MATCH, "path": "rotor_design.outlet_condition"}, "value"))
     def rotor_outlet_fields(condition):
-        hidden = {"display": "none"}
-        return ({}, hidden) if condition == "pressure" else (hidden, {})
+        return tuple({} if condition == name else {"display": "none"} for name in ("pressure", "mach", "reaction"))
 
     @app.callback(Output("nozzle-views", "style"), Output("blade-views", "style"),
         Output("nozzle-mesh-views", "style"), Output("blade-mesh-views", "style"),
