@@ -432,6 +432,7 @@ def scale_blade(blade, scale, origin):
         "axial_chord_divergent",
         "r_trailing",
         "natural_pitch",
+        "geometry_uncertainty_reference_axial_extent",
     ):
         if name in result:
             result[name] *= scale

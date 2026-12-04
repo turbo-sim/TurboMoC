@@ -87,6 +87,8 @@ angles in degrees, the outlet velocity used by the objective, and an
 isentropic outlet enthalpy and velocity. When all values are valid,
 `objective_isentropic_efficiency` is `(v_out / v_is)**2`; otherwise
 `isentropic_efficiency_status` is `unavailable` with an explanatory error.
+The report also includes `mass_weighted_vapor_quality_outlet`, the mass-weighted
+outlet average of the barotropic vapor-quality expression.
 `duration_s` records the solver simulation stage duration, including failed
 runs where the summary can be finalized.
 

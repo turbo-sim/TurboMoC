@@ -1354,6 +1354,15 @@ def validate_geometry_uncertainty(blade, uncertainty):
     raise ValueError("geometry_uncertainty must be a dense list or sparse index mapping.")
 
 
+def _uncertainty_reference_axial_extent(blade):
+    if "geometry_uncertainty_reference_axial_extent" in blade:
+        return blade["geometry_uncertainty_reference_axial_extent"]
+    axial = list(blade["blade_curve"]["y"])
+    if "trailing_edge" in blade:
+        axial.extend(blade["trailing_edge"]["y"])
+    return float(np.ptp(axial))
+
+
 def apply_geometry_uncertainty(blade, uncertainty):
     """Move sampled profile points along their local normals by chord fractions."""
     values = validate_geometry_uncertainty(blade, uncertainty)
@@ -1366,6 +1375,7 @@ def apply_geometry_uncertainty(blade, uncertainty):
     moved += chord * _curve_normals(points) * profile_values[:, None]
     profile_s = _normalized_arclength(points)
     result = dict(blade)
+    result["geometry_uncertainty_reference_axial_extent"] = _uncertainty_reference_axial_extent(blade)
     result["blade_curve"] = {"x": moved[:, 0].tolist(), "y": moved[:, 1].tolist()}
     for side_name in ("suction", "pressure"):
         side = blade.get(side_name)
@@ -1631,3 +1641,28 @@ def blade_self_intersects(blade):
     separation = np.abs(index[:, None] - index[None, :])
     hits &= (separation > 1) & (separation < count - 1)
     return bool(hits.any())
+
+
+def cascade_throat_opening(blade):
+    """Cascade throat gap: minimum distance from the suction-side throat point to the pressure side.
+
+    Unlike ``blade["throat_opening"]`` (the MoC nozzle half-height ``y_t``), this is the actual gap
+    between adjacent blades. It is returned in the units of the blade dict (mm for the stator
+    parametrization, or the physical units after ``scale_blade``).
+    """
+    point = np.array([blade["throat_point"]["x"], blade["throat_point"]["y"]], dtype=float)
+    pressure = np.column_stack((blade["pressure"]["x"], blade["pressure"]["y"])).astype(float)
+    start, segment = pressure[:-1], np.diff(pressure, axis=0)
+    length_sq = np.einsum("ij,ij->i", segment, segment)
+    t = np.einsum("ij,ij->i", point - start, segment) / np.where(length_sq > 0.0, length_sq, 1.0)
+    closest = start + np.clip(t, 0.0, 1.0)[:, None] * segment
+    return float(np.min(np.linalg.norm(closest - point, axis=1)))
+
+
+def cascade_throat_area(blade, blade_height):
+    """Throat area of one passage: ``cascade_throat_opening(blade) * blade_height``.
+
+    ``blade_height`` must use the same length unit as the blade dict (mm for the unscaled stator
+    parametrization); the area is in that unit squared.
+    """
+    return cascade_throat_opening(blade) * float(blade_height)

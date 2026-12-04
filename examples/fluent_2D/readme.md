@@ -236,6 +236,9 @@ The run summary records requested and actual iterations for each stage, spatial
 order, timescale factors, hybrid initialization, final residuals, pressure/property
 extrema, inlet/outlet mass flows, mass imbalance and whether pressures exceed
 the thermodynamic fit. The `diagnostics` object contains only the final checks.
+The `optimizer` report and top-level summary also include
+`mass_weighted_vapor_quality_outlet`, the mass-weighted outlet average of the
+barotropic vapor-quality expression.
 Its `converged` flag requires all residuals at or below their configured
 tolerances and relative mass imbalance below 0.1%. Completing the iteration
 budget alone does not imply convergence. Failed stages retain the transcript

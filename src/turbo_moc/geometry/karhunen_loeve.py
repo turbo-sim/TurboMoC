@@ -536,7 +536,9 @@ def define_perturbed_blade(
     ``uncertainties`` contains the chord-normalized profile realization.
     Single realization coefficients may be supplied as a one-dimensional array.
     """
-    from turbo_moc.geometry.stator_blade import apply_geometry_uncertainty, blade_chord
+    from turbo_moc.geometry.stator_blade import (
+        _uncertainty_reference_axial_extent, apply_geometry_uncertainty, blade_chord,
+    )
 
     if xi is not None and n_samples != 1:
         raise ValueError("Provide xi or n_samples, not both.")
@@ -596,6 +598,8 @@ def define_perturbed_blade(
                         minimum_gap=2.0,
                     )
                     blade = _reconcile_trailing_edge(blade)
+        blade = dict(blade)
+        blade["geometry_uncertainty_reference_axial_extent"] = _uncertainty_reference_axial_extent(nominal)
         blades.append(blade)
         curve = np.column_stack((
             blade["blade_curve"]["x"],

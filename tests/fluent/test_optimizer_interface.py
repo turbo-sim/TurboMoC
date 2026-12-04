@@ -11,6 +11,7 @@ def test_optimizer_report_contains_flow_and_isentropic_efficiency():
             "flow-angle-inlet": 0.0,
             "flow-angle-outlet": 65.0,
             "velocity-magnitude-outlet": 40.0,
+            "mass-avg-vapor-quality-outlet": 0.37,
         },
         {
             "isentropic_reference": {
@@ -25,6 +26,7 @@ def test_optimizer_report_contains_flow_and_isentropic_efficiency():
 
     assert report["mass_flow_inlet"] == pytest.approx(2.0)
     assert report["flow_angle_outlet_deg"] == pytest.approx(65.0)
+    assert report["mass_weighted_vapor_quality_outlet"] == pytest.approx(0.37)
     assert report["objective_isentropic_efficiency"] == pytest.approx(0.64)
     assert report["isentropic_efficiency_status"] == "available"
 

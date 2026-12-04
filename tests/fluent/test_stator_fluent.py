@@ -55,6 +55,38 @@ def test_barotropic_fit_preserves_moc_inlet_and_has_positive_properties(
         )
 
 
+def test_solution_diagnostics_reports_mass_weighted_outlet_vapor_quality(
+    workflow_module,
+):
+    solver = MagicMock()
+    solver.settings.setup.cell_zone_conditions.fluid.get_object_names.return_value = [
+        "fluid"
+    ]
+    solver.settings.setup.boundary_conditions.pressure_inlet.get_object_names.return_value = [
+        "inlet"
+    ]
+    solver.settings.setup.boundary_conditions.pressure_outlet.get_object_names.return_value = [
+        "outlet"
+    ]
+    reports = solver.settings.solution.report_definitions
+    reports.compute.side_effect = lambda report_defs: [
+        {name: [0.37 if "vapor-quality" in name else 1.0] for name in report_defs}
+    ]
+
+    result = workflow_module.solution_diagnostics(
+        solver,
+        {"boundaries": {"inlet": "inlet", "outlet": "outlet"}},
+    )
+
+    assert result["mass-avg-vapor-quality-outlet"] == pytest.approx(0.37)
+    definition = reports.surface.__setitem__.call_args_list[-1].args[1]
+    assert definition == {
+        "report_type": "surface-massavg",
+        "field": "expr:barotropic_vapor_quality",
+        "surface_names": ["outlet"],
+    }
+
+
 @pytest.mark.parametrize("quality", [None, 0.025])
 def test_barotropic_inlet_uses_resolved_moc_state_for_pair_configuration(quality):
     from turbo_moc.fluent.barotropic_model import resolve_inlet_state
@@ -168,6 +200,12 @@ def test_solver_strategy_and_final_exports(
             "min-pressure": 45000.0,
             "max-pressure": 251300.0,
             "relative_mass_imbalance": 1e-8,
+            "mass-inlet": 1.0,
+            "mass-outlet": -1.0,
+            "flow-angle-inlet": 0.0,
+            "flow-angle-outlet": 30.0,
+            "velocity-magnitude-outlet": 40.0,
+            "mass-avg-vapor-quality-outlet": 0.37,
         }
     )
     monkeypatch.setattr(workflow_module, "solution_diagnostics", diagnostics)
@@ -282,6 +320,11 @@ def test_solver_strategy_and_final_exports(
     assert summary["status"] == ("completed" if outcome == "converged" else "failed")
     if outcome == "converged":
         assert summary["converged"] is True
+        assert summary["mass_weighted_vapor_quality_outlet"] == pytest.approx(0.37)
+        assert (
+            summary["optimizer"]["mass_weighted_vapor_quality_outlet"]
+            == pytest.approx(0.37)
+        )
         assert summary["last_iteration"] == 6
         assert [stage["actual_iterations"] for stage in summary["stage_results"]] == [
             3,

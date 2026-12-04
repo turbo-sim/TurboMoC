@@ -4,6 +4,10 @@ This example generates blade geometries from
 `blade_design_baseline.yaml`. The YAML control-point displacements are applied
 to the solved baseline blade first. Normalized control-point samples are then
 generated and a KL perturbation is applied to each control-point geometry.
+For a linear cascade, each KL-perturbed blade uses the same scale and pitch
+as its corresponding control-point geometry before the KL perturbation. The
+perturbed blade's axial extent can therefore differ from the configured
+meridional chord; the unperturbed reference retains that chord.
 
 Run it from the repository root with:
 

@@ -80,13 +80,20 @@ def build_linear_section(nozzle, config, template):
     """Scale the fitted blade and its MoC-derived pitch together to the chord.
 
     Preserving pitch/chord avoids introducing an independent, unstated solidity
-    choice. The sole automatic passage-placement search remains in 2D.
+    choice. Geometry uncertainty uses its pre-perturbation axial extent so that
+    the perturbation does not change the physical pitch. The sole automatic
+    passage-placement search remains in 2D.
     """
     dimensions = config["machine"]
     validate_machine(dimensions)
     contour = planar.blade_contour(template)
     origin = contour[np.argmax(contour[:, 1])]
-    scale = dimensions["meridional_chord"] / np.ptp(contour[:, 1])
+    reference_extent = template.get("geometry_uncertainty_reference_axial_extent")
+    if reference_extent is None:
+        reference_extent = np.ptp(contour[:, 1])
+    if not np.isfinite(reference_extent) or reference_extent <= 0:
+        raise ValueError("The blade reference axial extent must be finite and positive.")
+    scale = dimensions["meridional_chord"] / reference_extent
     passage = config["passage"]
     domain = planar.generate_flow_domain(
         template,

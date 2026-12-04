@@ -380,7 +380,7 @@ def residual_history(transcript_file, output_dir, options, save_plot=False):
 
 
 def solution_diagnostics(solver, options):
-    """Record property, mass-flow and velocity diagnostics from final Fluent fields."""
+    """Record property, mass-flow, velocity and outlet-quality diagnostics."""
     reports = solver.settings.solution.report_definitions
     cells = solver.settings.setup.cell_zone_conditions.fluid.get_object_names()
     names = []
@@ -415,6 +415,14 @@ def solution_diagnostics(solver, options):
             reports.surface[name] = {
                 "report_type": "surface-areaavg",
                 "field": f"{component}-velocity",
+                "surface_names": [zone],
+            }
+            names.append(name)
+        if kind == "outlet":
+            name = "workflow-mass-avg-vapor-quality-outlet"
+            reports.surface[name] = {
+                "report_type": "surface-massavg",
+                "field": "expr:barotropic_vapor_quality",
                 "surface_names": [zone],
             }
             names.append(name)
@@ -456,6 +464,10 @@ def optimizer_report(diagnostics, state):
             diagnostics["velocity-magnitude-outlet"]
         ),
     }
+    if "mass-avg-vapor-quality-outlet" in diagnostics:
+        report["mass_weighted_vapor_quality_outlet"] = float(
+            diagnostics["mass-avg-vapor-quality-outlet"]
+        )
     reference = state.get("isentropic_reference")
     if not reference:
         report["isentropic_efficiency_status"] = "unavailable"

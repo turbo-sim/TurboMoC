@@ -13,7 +13,10 @@ from turbo_moc.geometry.linear_cascade import LinearCascadeDefinition, LinearCas
 from turbo_moc.geometry.meridional_channel import validate_machine
 from turbo_moc.meshing import mesh_3d as mesh
 from turbo_moc.meshing.quality import analyze_volume
-from turbo_moc.geometry.stator_blade import parametrize_stator
+from turbo_moc.geometry.stator_blade import (
+    apply_control_point_displacements, apply_geometry_uncertainty, parametrize_stator,
+)
+from turbo_moc.geometry.karhunen_loeve import build_kl_expansion, define_perturbed_blade
 from turbo_moc.io.cgns_adf import read_adf
 
 
@@ -101,6 +104,73 @@ def test_linear_chord_preserves_template_pitch_and_one_placement(linear_case, mo
     assert grid["coordinate_basis"] == "linear_streamwise_span"
     assert grid["estimated_first_height_mm"] == [0.03, 0.03]
     assert geo.section_data(restored)["coordinate_units"] == "mm"
+
+
+def test_geometry_uncertainty_keeps_linear_pitch_and_scales_profile_consistently(linear_case):
+    nozzle, config = linear_case
+    template = parametrize_stator(
+        nozzle["wall_final"]["x"], nozzle["wall_final"]["y"], **config["blade_geometry"]
+    )
+    nominal = geo.build_design(nozzle, config, template=template)
+    uncertainty = np.full(len(template["blade_curve"]["x"]), 0.01)
+    perturbed = apply_geometry_uncertainty(template, uncertainty)
+    original_extent = np.ptp(geo.planar.blade_contour(template)[:, 1])
+    perturbed_extent = np.ptp(geo.planar.blade_contour(perturbed)[:, 1])
+    assert perturbed_extent != pytest.approx(original_extent)
+
+    design = geo.build_design(nozzle, config, template=perturbed)
+    assert design.blade["pitch"] == pytest.approx(nominal.blade["pitch"])
+    assert design.meridional_channel.pitch == pytest.approx(nominal.blade["pitch"])
+    assert np.ptp(geo.planar.blade_contour(design.blade)[:, 1]) == pytest.approx(
+        perturbed_extent * 20.0 / original_extent
+    )
+    np.testing.assert_allclose(
+        design.curves["periodic_right"] - design.curves["periodic_left"],
+        np.tile([nominal.blade["pitch"], 0.0], (len(design.curves["periodic_left"]), 1)),
+    )
+    assert design.blade["geometry_uncertainty_reference_axial_extent"] == pytest.approx(20.0)
+    restored = geo.load_design(geo.design_data(design))
+    assert restored.blade["pitch"] == pytest.approx(nominal.blade["pitch"])
+
+
+def test_kl_uncertainty_and_config_replay_keep_linear_pitch(linear_case):
+    nozzle, config = linear_case
+    wall = nozzle["wall_final"]
+    template = parametrize_stator(wall["x"], wall["y"], **config["blade_geometry"])
+    nominal = geo.build_design(nozzle, config, template=template)
+    expansion = build_kl_expansion(n_quad=20, sigma0=0.1, energy_threshold=0.99)
+    xi = np.ones(expansion["n_modes"])
+    samples = define_perturbed_blade(expansion, template, xi=xi)
+    perturbed = samples["blades"][0]
+    assert np.ptp(geo.planar.blade_contour(perturbed)[:, 1]) != pytest.approx(
+        np.ptp(geo.planar.blade_contour(template)[:, 1])
+    )
+    sampled = geo.build_design(nozzle, config, template=perturbed)
+    assert sampled.blade["pitch"] == pytest.approx(nominal.blade["pitch"])
+
+    replay_config = deepcopy(config)
+    replay_config["blade_geometry"]["geometry_uncertainty"] = {
+        "Xi": xi.tolist(), "n_quad": 20, "sigma0": 0.1, "energy_threshold": 0.99,
+    }
+    replay = geo.build_design(nozzle, replay_config)
+    assert replay.blade["pitch"] == pytest.approx(nominal.blade["pitch"])
+    np.testing.assert_allclose(replay.curves["blade_curve"], sampled.curves["blade_curve"])
+
+
+def test_geometry_uncertainty_uses_edited_blade_as_reference(linear_case):
+    nozzle, config = linear_case
+    wall = nozzle["wall_final"]
+    template = parametrize_stator(wall["x"], wall["y"], **config["blade_geometry"])
+    edited = apply_control_point_displacements(template, {"5": [0.0, 0.02]})
+    reference = geo.build_design(nozzle, config, template=edited)
+    uncertainty = np.full(len(edited["blade_curve"]["x"]), 0.005)
+    perturbed = apply_geometry_uncertainty(edited, uncertainty)
+    perturbed_twice = apply_geometry_uncertainty(perturbed, uncertainty)
+    for blade in (perturbed, perturbed_twice):
+        assert geo.build_design(nozzle, config, template=blade).blade["pitch"] == pytest.approx(
+            reference.blade["pitch"]
+        )
+    assert apply_geometry_uncertainty(edited, {}) is edited
 
 
 @pytest.mark.parametrize("layers", [1, 4])
