@@ -12,9 +12,15 @@ def plot_flow_domain(ax, domain):
                 label="Smooth periodic boundaries" if key.endswith("left") else None)
     for key, color in (("inlet", "tab:green"), ("outlet", "tab:orange")):
         ax.plot(*domain[key].T, color=color, lw=2, label=key.capitalize())
+    if "blade_reference" in domain:
+        references = (("blade_reference", "tab:red", "Blade midline reference"),)
+    else:
+        references = (
+            ("convergent", "tab:red", "Integrated convergent reference"),
+            ("divergent", "tab:blue", "MoC axis direction"),
+        )
     for key, color, label in (
-        ("convergent", "tab:red", "Integrated convergent reference"),
-        ("divergent", "tab:blue", "MoC axis direction"),
+        *references,
         ("inlet_extension", "0.4", "Cubic B-spline extensions"),
         ("outlet_extension", "0.4", None),
     ):
@@ -22,7 +28,7 @@ def plot_flow_domain(ax, domain):
     for key in ("inlet_control_points", "outlet_control_points"):
         ax.plot(*domain[key].T, ":o", color="0.6", ms=4,
                 label="Extension control polygon" if key.startswith("inlet") else None)
-    ax.plot(*domain["convergent"][0], "o", color="tab:red", ms=5, label="Reference start")
+    ax.plot(*domain[references[0][0]][0], "o", color="tab:red", ms=5, label="Reference start")
 
 
 def plot_construction(blade, curves, *, figure_size=(14, 8)):

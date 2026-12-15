@@ -181,6 +181,39 @@ def test_invalid_periodic_geometry_closes_gmsh(mesh_example, tmp_path):
     assert not gmsh.isInitialized()
 
 
+@pytest.mark.parametrize("reference_type", ["convergent", "midline"])
+def test_construction_plot_supports_both_passage_references(mesh_example, reference_type):
+    import matplotlib.pyplot as plt
+    from turbo_moc.geometry import passage_2d
+
+    _, _, blade, curves, _ = mesh_example
+    if reference_type == "midline":
+        domain = passage_2d.midline_flow_domain(blade, 0.5, 0.5, {"num_points": 40})
+        references = [("Blade midline reference", "blade_reference")]
+    else:
+        domain = passage_2d.generate_flow_domain(
+            blade, {"x": [0., 0.01]}, inlet_chords=0.5, outlet_chords=0.5,
+            smooth={"num_points": 40}, domain_shift_mode="manual",
+        )
+        references = [("Integrated convergent reference", "convergent"),
+                      ("MoC axis direction", "divergent")]
+    curves = {key: value for key, value in curves.items()
+              if key not in ("blade_reference", "convergent", "divergent")} | domain
+
+    figure, axes = passage_2d.plot_construction(blade, curves)
+    try:
+        figure.canvas.draw()
+        lines = {line.get_label(): line for line in axes[1].lines}
+        for label, key in references:
+            np.testing.assert_allclose(lines[label].get_xydata(), curves[key])
+        np.testing.assert_allclose(lines["Reference start"].get_xydata(),
+                                   curves[references[0][1]][:1])
+        assert "Cubic B-spline extensions" in lines
+        assert "Extension control polygon" in lines
+    finally:
+        plt.close(figure)
+
+
 @pytest.mark.parametrize("generate_mesh,show_gui,save_figure,show_figure", [
     (True, True, True, False),
     (True, False, False, True),

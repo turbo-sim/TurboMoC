@@ -1,0 +1,221 @@
+machine:
+  design_mode: stator
+  geometry_type: axial
+  fluid_name: Novec649
+workflow:
+  save_figures: true
+  show_gmsh: true
+  show_pyvista: true
+  log_level: INFO
+rows:
+- id: stator_1
+  role: stator
+  geometry:
+    method_of_characteristics:
+      backend: REFPROP
+      inlet_property_pair: PQ_INPUTS
+      inlet_property_1: 884500
+      inlet_property_2: 0.056
+      p_back: 45120
+      solver: conventional
+      use_true_sauer_line: true
+      y_t: 0.01
+      n: 15
+      rho_t: 0.2
+      rho_d: 0.1
+      delta_flow: 0
+      tau_max: 90
+      tau_step: 1
+      outlet_condition: pressure
+      exit_mach: 2
+    meridional_channel:
+      type: axial
+      hub_radius: 369.613
+      blade_height: 56.245
+      hub_chord: 66.5
+      tip_chord: 66.5
+      num_blades: 18
+    blade_geometry:
+      parametrization: full
+      metal_angle_in: 0
+      metal_angle_out: 75
+      r_trailing: 2
+      inlet_opening_ratio: 1.8
+      n_cp: 30
+      num_baseline_points: 500
+      num_curve_points: 500
+      min_thickness_ratio: 0
+      control_point_displacements:
+        '18':
+        - -0.0002694533993707556
+        - 0.012446266446282404
+        '19':
+        - 0.022725245913461728
+        - 0.031320927212551565
+        '20':
+        - 0.017719352730975368
+        - 0.041016037496560374
+        '21':
+        - 0.013660045597231607
+        - 0.028708918827090566
+        '22':
+        - 0.005548017070719781
+        - 0.026169281744230305
+      control_point_offsets: {}
+    flow_domain:
+      domain_shift_mode: auto
+      domain_shift_value: 0
+      number_of_points: 120
+      inlet:
+        extension_type: bspline
+        extension_length: 1.5
+        axial_tangent: 0.35
+        blade_tangent: 0.35
+      outlet:
+        extension_type: straight
+        extension_length: 6
+        axial_tangent: 0.55
+        blade_tangent: 0.15
+  mesh:
+    show_gui: false
+    numerics:
+      terminal_output: true
+      verbosity: 2
+      blade_size: 0.25
+      domain_size: 1
+      curvature_elements: 50
+      algorithm: 8
+      recombine: true
+      recombination_algorithm: 1
+      recombine_minimum_quality: 0.1
+      smoothing_steps: 5
+      inflation_layers:
+        enabled: true
+        first_height: 0.03
+        growth_ratio: 1.2
+        thickness: 1
+      span_layers: 25
+      span_stretch: 1.5
+    matplotlib:
+      num_blades: 3
+      annotate_boundaries: true
+      mesh_color: orange
+      edge_color: black
+      domain_color: lightgrey
+      dpi: 500
+      rasterize_mesh: true
+    visualization:
+      section_edge_width: 0.35
+      volume_edge_width: 0.35
+    pyvista:
+      show_mesh_edges: true
+      surfaces:
+        blade: true
+        hub: true
+        shroud: false
+        inlet: false
+        outlet: false
+        periodic_left: false
+        periodic_right: false
+    cgns:
+      enabled: true
+      filename: stator_mesh_3d.cgns
+      length_scale: 0.001
+      boundary_types:
+        blade: BCWallViscous
+        inlet: BCInflowSubsonic
+        outlet: BCOutflowSubsonic
+        periodic_left: BCGeneral
+        periodic_right: BCGeneral
+        hub: BCWallViscous
+        shroud: BCWallViscous
+    cad:
+      span_sections: 9
+      disk_thickness: 5
+      axial_margin: 0.25
+      root_overlap: 0.03
+      linear_blades: 5
+      fluid_annulus: false
+  placement:
+    streamwise_offset_mm: 0
+    angular_phase_deg: 0
+
+
+# Fluent-only settings. Preserve these when replacing machine/workflow/rows.
+row_id: stator_1  # Active stationary row to solve
+output_dir: output
+geometry_figure:
+  save: true
+  show: false                # Open Matplotlib; close it to continue
+  size: [14, 8]              # Width and height [inches]
+  dpi: 180
+  formats: [.png, .svg]
+show_gmsh: false              # Optional mesh inspection before Fluent setup
+prepare_only: false          # true: generate mesh/model and skip Fluent
+run_case: true               # false: create the configured case without initializing or solving
+
+reporting:
+  level: INFO               # DEBUG adds detailed diagnostics; WARNING shows only warnings/errors
+  filename: workflow.log    # Console messages are also saved here, under output_dir; replaced each run
+
+barotropic:
+  # MoC uses equilibrium properties along an isentrope: efficiency = 1.
+  calculation_type: equilibrium
+  efficiency: 1.0
+  # Independent barotropic range: p_out = inlet pressure / pressure_ratio.
+  # Fluent outlet pressure still comes from the selected row's method_of_characteristics.p_back.
+  pressure_ratio: 100.0
+  polynomial_degree: 8
+  ODE_solver: LSODA
+  ODE_tolerance: 1.0e-9
+  save_figures: false
+fluent:
+  product_version: '25.1'
+  processor_count: 4
+  max_init_attempts: 3
+  start_timeout: 90
+  ui_mode: no_gui
+  case_filename: fluid_domain.cas.h5
+  material_name: barotropic_fluid
+  turbulence_intensity: 0.05
+  turbulence_viscosity_ratio: 10.0
+  density_relaxation: 1.0
+  turbulence_relaxation: 0.5
+  solution_strategy:
+      - { iterations: 50, time_scale_factor: 0.01, order: first }
+      - { iterations: 50, time_scale_factor: 0.05, order: second }
+      - { iterations: 50, time_scale_factor: 0.15, order: second }
+      - { iterations: 100, time_scale_factor: 0.2, order: second }
+      - { iterations: 200, time_scale_factor: 0.4, order: second }
+      - { iterations: 300, time_scale_factor: 0.6, order: second }
+      - { iterations: 300, time_scale_factor: 1.5, order: second }
+      - { iterations: 50, time_scale_factor: 0.1, order: second }
+  high_order_relaxation_factor: 0.5
+  residual_equations:
+    continuity: 0.0001
+    x-velocity: 1.0e-06
+    y-velocity: 1.0e-06
+    k: 1.0e-06
+    omega: 1.0e-06
+  residual_figure_dpi: 160
+  plot_residuals: true
+  print_transcript: true
+  pressure_contour:
+    enabled: true
+    filename: contour_pressure.png
+    width: 1600
+    height: 1000
+  mach_contour:
+    enabled: true
+    filename: contour_mach.png
+    width: 1600
+    height: 1000
+  periodic_instancing:
+    enabled: true
+    repeats: 3
+  boundaries:
+    inlet: inlet
+    outlet: outlet
+    blade: blade
+    periodic_left: periodic_left
+    periodic_right: periodic_right

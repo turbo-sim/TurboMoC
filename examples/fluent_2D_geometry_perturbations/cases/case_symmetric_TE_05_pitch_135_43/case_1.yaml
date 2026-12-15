@@ -1,7 +1,7 @@
 machine:
   design_mode: stator
-  geometry_type: linear
-  fluid_name: Cyclopentane
+  geometry_type: axial
+  fluid_name: Novec649
 workflow:
   save_figures: true
   show_gmsh: true
@@ -13,64 +13,57 @@ rows:
   geometry:
     method_of_characteristics:
       inlet_property_pair: PQ_INPUTS
-      inlet_property_1: 251300.0
-      inlet_property_2: 0.025
-      p_back: 95000.0
+      inlet_property_1: 884500
+      inlet_property_2: 0.056
+      p_back: 45120
       solver: conventional
       use_true_sauer_line: true
       y_t: 0.01
       n: 15
       rho_t: 0.2
       rho_d: 0.1
-      delta_flow: 0.0
-      tau_max: 90.0
-      tau_step: 1.0
+      delta_flow: 0
+      tau_max: 90
+      tau_step: 1
+      outlet_condition: pressure
+      exit_mach: 2
     meridional_channel:
-      type: linear
-      meridional_chord: 20.0
-      blade_height: 10.0
+      type: axial
+      hub_radius: 369.613
+      blade_height: 56.245
+      hub_chord: 66.685
+      tip_chord: 66.685
+      num_blades: 18
     blade_geometry:
-      metal_angle_in: 0.0
-      metal_angle_out: 65.0
+      parametrization: full
+      metal_angle_in: 0
+      metal_angle_out: 75
       r_trailing: 0.5
-      inlet_opening_ratio: 1.3
+      inlet_opening_ratio: 1.8
       n_cp: 30
       num_baseline_points: 500
       num_curve_points: 500
-      geometry_uncertainty:
-        Xi:
-        - 1.814452571729199
-        - -0.4782068360256623
-        - -0.109290919821088
-        - 0.5230815980385289
-        - -0.31328872960146675
-        - 0.006803501234722302
-        - 1.7569771339969886
-        - 1.2008540177280322
-        - 0.6489100200082746
-        - 0.0037353055838503495
-        - 0.11792765955817501
-        - 1.5886097926499458
-        - 0.05658219481888938
-        - 0.6362590939569572
-        - 0.6433106759272709
-        - -0.6027104764425977
-        - 1.3340758540824735
-        - -0.7983688704063043
-        - 0.13768619764306997
-        - -2.357491762863048
-        sigma0: 0.8
-        sigma1: 0.2
-        cp_te_pressure: 0.001
-        cp_te_suction: 0.999
-        L0: 0.1
-        L_le: 0.01
-        omega: 0.1
-        energy_threshold: 0.99
-        n_quad: 500
+      min_thickness_ratio: 0
+      control_point_displacements:
+        '18':
+        - -0.0002694533993707556
+        - 0.012446266446282404
+        '19':
+        - 0.022725245913461728
+        - 0.031320927212551565
+        '20':
+        - 0.017719352730975368
+        - 0.041016037496560374
+        '21':
+        - 0.013660045597231607
+        - 0.028708918827090566
+        '22':
+        - 0.005548017070719781
+        - 0.026169281744230305
+      control_point_offsets: {}
     flow_domain:
       domain_shift_mode: auto
-      domain_shift_value: 0.0
+      domain_shift_value: 0
       number_of_points: 120
       inlet:
         extension_type: bspline
@@ -79,7 +72,7 @@ rows:
         blade_tangent: 0.35
       outlet:
         extension_type: straight
-        extension_length: 2.0
+        extension_length: 6
         axial_tangent: 0.55
         blade_tangent: 0.15
   mesh:
@@ -88,7 +81,7 @@ rows:
       terminal_output: true
       verbosity: 2
       blade_size: 0.25
-      domain_size: 1.0
+      domain_size: 1
       curvature_elements: 50
       algorithm: 8
       recombine: true
@@ -99,9 +92,9 @@ rows:
         enabled: true
         first_height: 0.03
         growth_ratio: 1.2
-        thickness: 1.0
-      span_layers: 8
-      span_stretch: 0.0
+        thickness: 1
+      span_layers: 25
+      span_stretch: 1.5
     matplotlib:
       num_blades: 3
       annotate_boundaries: true
@@ -125,7 +118,7 @@ rows:
         periodic_right: false
     cgns:
       enabled: true
-      filename: linear_cascade_3d.cgns
+      filename: stator_mesh_3d.cgns
       length_scale: 0.001
       boundary_types:
         blade: BCWallViscous
@@ -135,31 +128,44 @@ rows:
         periodic_right: BCGeneral
         hub: BCWallViscous
         shroud: BCWallViscous
-row_id: stator_1
+    cad:
+      span_sections: 9
+      disk_thickness: 5
+      axial_margin: 0.25
+      root_overlap: 0.03
+      linear_blades: 5
+      fluid_annulus: false
+  placement:
+    streamwise_offset_mm: 0
+    angular_phase_deg: 0
+
+# Fluent-only settings. Preserve these when replacing machine/workflow/rows.
+row_id: stator_1  # Active stationary row to solve
 output_dir: output
 geometry_figure:
   save: true
-  show: false
-  size:
-  - 14
-  - 8
+  show: false                # Open Matplotlib; close it to continue
+  size: [14, 8]              # Width and height [inches]
   dpi: 180
-  formats:
-  - .png
-  - .svg
-show_gmsh: false
-prepare_only: false
-run_case: true
+  formats: [.png, .svg]
+show_gmsh: false              # Optional mesh inspection before Fluent setup
+prepare_only: false          # true: generate mesh/model and skip Fluent
+run_case: true               # false: create the configured case without initializing or solving
+
 reporting:
-  level: INFO
-  filename: workflow.log
+  level: INFO               # DEBUG adds detailed diagnostics; WARNING shows only warnings/errors
+  filename: workflow.log    # Console messages are also saved here, under output_dir; replaced each run
+
 barotropic:
+  # MoC uses equilibrium properties along an isentrope: efficiency = 1.
   calculation_type: equilibrium
   efficiency: 1.0
-  pressure_ratio: 8.0
+  # Independent barotropic range: p_out = inlet pressure / pressure_ratio.
+  # Fluent outlet pressure still comes from the selected row's method_of_characteristics.p_back.
+  pressure_ratio: 100.0
   polynomial_degree: 8
   ODE_solver: LSODA
-  ODE_tolerance: 1.0e-10
+  ODE_tolerance: 1.0e-9
   save_figures: false
 fluent:
   product_version: '25.1'
@@ -174,30 +180,14 @@ fluent:
   density_relaxation: 1.0
   turbulence_relaxation: 0.5
   solution_strategy:
-  - iterations: 50
-    time_scale_factor: 0.05
-    order: first
-  - iterations: 50
-    time_scale_factor: 0.1
-    order: first
-  - iterations: 50
-    time_scale_factor: 0.15
-    order: first
-  - iterations: 100
-    time_scale_factor: 0.2
-    order: first
-  - iterations: 200
-    time_scale_factor: 0.4
-    order: first
-  - iterations: 300
-    time_scale_factor: 0.6
-    order: second
-  - iterations: 100
-    time_scale_factor: 0.8
-    order: second
-  - iterations: 50
-    time_scale_factor: 0.1
-    order: second
+      - { iterations: 50, time_scale_factor: 0.01, order: first }
+      - { iterations: 50, time_scale_factor: 0.05, order: second }
+      - { iterations: 50, time_scale_factor: 0.15, order: second }
+      - { iterations: 100, time_scale_factor: 0.2, order: second }
+      - { iterations: 200, time_scale_factor: 0.4, order: second }
+      - { iterations: 300, time_scale_factor: 0.6, order: second }
+      - { iterations: 300, time_scale_factor: 1.5, order: second }
+      - { iterations: 50, time_scale_factor: 0.1, order: second }
   high_order_relaxation_factor: 0.5
   residual_equations:
     continuity: 0.0001

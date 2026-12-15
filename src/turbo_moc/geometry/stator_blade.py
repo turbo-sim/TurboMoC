@@ -487,12 +487,14 @@ def parametrize_stator_blade_semi(
     # --- Pressure side: a single circular arc between a point near the
     #     trailing edge and a point near the leading edge (no mirrored
     #     wall involved).
+    # Clamp to the trailing-edge x: at steep metal angles pitch*cos(theta) grows and would otherwise push the
+    # arc start downstream of the TE, which the control-point fit then overshoots.
     p1 = np.array([
-        suction_x[-1] - (x_vals[-1] - pitch * np.cos(theta)),
+        min(suction_x[-1] - (x_vals[-1] - pitch * np.cos(theta)), suction_x[-1]),
         suction_y[-1] + 2 * r_trailing,
     ])
     p2 = np.array([
-        suction_x[0] + (pitch - inlet_opening) * np.cos(theta),
+        min(suction_x[0] + (pitch - inlet_opening) * np.cos(theta), suction_x[-1]),
         suction_y[0] + (pitch - inlet_opening) * np.sin(theta),
     ])
     pressure_x, pressure_y = _get_arc_coordinates(p1, p2, len(x_rot))

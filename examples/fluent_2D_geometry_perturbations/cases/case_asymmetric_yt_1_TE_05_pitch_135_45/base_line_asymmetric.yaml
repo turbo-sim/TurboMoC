@@ -1,0 +1,143 @@
+machine:
+  design_mode: stator
+  geometry_type: axial
+  fluid_name: Novec649
+workflow:
+  save_figures: true
+  show_gmsh: true
+  show_pyvista: true
+  log_level: INFO
+rows:
+- id: stator_1
+  role: stator
+  geometry:
+    method_of_characteristics:
+      inlet_property_pair: PQ_INPUTS
+      inlet_property_1: 884500
+      inlet_property_2: 0.056
+      p_back: 45120
+      solver: conventional
+      use_true_sauer_line: true
+      y_t: 0.01
+      n: 15
+      rho_t: 0.2
+      rho_d: 0.1
+      delta_flow: 0
+      tau_max: 90
+      tau_step: 1
+      outlet_condition: pressure
+      exit_mach: 2
+    meridional_channel:
+      type: axial
+      hub_radius: 369.613
+      blade_height: 56.245
+      hub_chord: 48.26
+      tip_chord: 48.26
+      num_blades: 18
+    blade_geometry:
+      parametrization: semi
+      metal_angle_in: 0
+      metal_angle_out: 75
+      r_trailing: 0.5
+      inlet_opening_ratio: 2.8
+      n_cp: 30
+      num_baseline_points: 500
+      num_curve_points: 500
+      min_thickness_ratio: 0
+      control_point_offsets: {}
+      control_point_displacements:
+        '17':
+        - 0.02054499953719491
+        - -0.022266478544021067
+        '18':
+        - 0.01284062471074685
+        - -0.04367655406711829
+        '19':
+        - -0.008089593170622864
+        - -0.06821555004197903
+        '20':
+        - -0.03174111647486101
+        - -0.07261166654292057
+        '21':
+        - -0.0357898049702231
+        - -0.06713421272012524
+        '22':
+        - -0.040252183683760594
+        - -0.04918634920364337
+    flow_domain:
+      domain_shift_mode: auto
+      domain_shift_value: 0
+      number_of_points: 120
+      inlet:
+        extension_type: bspline
+        extension_length: 1.5
+        axial_tangent: 0.35
+        blade_tangent: 0.35
+      outlet:
+        extension_type: straight
+        extension_length: 6
+        axial_tangent: 0.55
+        blade_tangent: 0.15
+  mesh:
+    show_gui: false
+    numerics:
+      terminal_output: true
+      verbosity: 2
+      blade_size: 0.25
+      domain_size: 1
+      curvature_elements: 50
+      algorithm: 8
+      recombine: true
+      recombination_algorithm: 1
+      recombine_minimum_quality: 0.1
+      smoothing_steps: 5
+      inflation_layers:
+        enabled: true
+        first_height: 0.03
+        growth_ratio: 1.2
+        thickness: 1
+      span_layers: 25
+      span_stretch: 1.5
+    matplotlib:
+      num_blades: 3
+      annotate_boundaries: true
+      mesh_color: orange
+      edge_color: black
+      domain_color: lightgrey
+      dpi: 500
+      rasterize_mesh: true
+    visualization:
+      section_edge_width: 0.35
+      volume_edge_width: 0.35
+    pyvista:
+      show_mesh_edges: true
+      surfaces:
+        blade: true
+        hub: true
+        shroud: false
+        inlet: false
+        outlet: false
+        periodic_left: false
+        periodic_right: false
+    cgns:
+      enabled: true
+      filename: stator_mesh_3d.cgns
+      length_scale: 0.001
+      boundary_types:
+        blade: BCWallViscous
+        inlet: BCInflowSubsonic
+        outlet: BCOutflowSubsonic
+        periodic_left: BCGeneral
+        periodic_right: BCGeneral
+        hub: BCWallViscous
+        shroud: BCWallViscous
+    cad:
+      span_sections: 9
+      disk_thickness: 5
+      axial_margin: 0.25
+      root_overlap: 0.03
+      linear_blades: 5
+      fluid_annulus: false
+  placement:
+    streamwise_offset_mm: 0
+    angular_phase_deg: 0
