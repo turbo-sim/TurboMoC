@@ -138,6 +138,9 @@ def rotor_statistics(project, row, config, result, stator=None):
     performance = [("Relative inlet Mach [-]", result["M_inlet"]), ("Relative exit Mach [-]", result["M_outlet"]),
                    ("Relative inlet angle [deg]", result["beta_inlet"]),
                    ("Relative exit angle [deg]", result["beta_outlet"]),
+                   # Limit load (Dixon & Hall 3.6): an axially supersonic exit cannot feel the outlet pressure. The CFD
+                   # expands further past the TE (blockage, supersonic deviation): keep <= 0.9 (376 cases, 2026-12-02)
+                   ("Exit axial Mach, M₂ cos β₂ (keep ≤ 0.9) [-]", result["M_outlet"] * abs(cos(beta2))),
                    ("Flow turning [deg]", abs(result["beta_inlet"] - result["beta_outlet"])),
                    ("Solidity (chord/pitch) [-]", result.get("solidity", float("nan")))]
     triangles = {"inlet": {"U": None, "W": (wm1, wt1)}, "outlet": {"U": None, "W": (wm2, wt2)}}

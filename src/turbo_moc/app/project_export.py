@@ -27,7 +27,9 @@ def _mesh_inputs(row, stage):
         ignored.update(("span_layers", "span_stretch"))
     numerics = {k: v for k, v in row["mesh"]["numerics"].items() if k not in ignored}
     cgns = {k: v for k, v in row["mesh"]["cgns"].items() if k != "enabled"}
-    return geometry, numerics, cgns
+    # JSON round trip: job snapshots are stored as JSON (string keys, e.g. control_point_displacements), the live
+    # project may carry integer keys after normalisation
+    return json.loads(json.dumps((geometry, numerics, cgns), sort_keys=True, default=str))
 
 
 def _completed_mesh(project, row, stage, references, registry=None):
