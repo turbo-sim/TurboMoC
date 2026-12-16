@@ -21,6 +21,14 @@ from ..geometry import meridional_channel as meridional
 from turbo_moc.geometry import blade_row as geo
 from .. import reporting as log
 from .quality import analyze_volume
+from .deformation import (
+    SectionDeformer,
+    SeamlessPeriodicDeformer,
+    identify_protected_collar,
+    infer_section_pitch,
+    validate_deformation_method,
+)
+from .wall_sliding import TangentialWallSlideDeformer, supports_wall_sliding
 from ..visualization.mesh_pyvista import pyvista_options, view_mesh_pyvista
 from turbo_moc.io.cgns_adf import AdfNode, new_root, read_adf, write_adf
 
@@ -104,24 +112,48 @@ def generate_section(blade, curves, numerics, *, progress=None):
 
 
 class CoreDeformation:
-    """Positive-weight harmonic core displacement with protected near-wall nodes.
+    """Spanwise 2D-section core deformation with protected near-wall nodes.
 
     Every span station retains the reference connectivity. Prescribed collar
     coordinates are scaled with the blade, so smoothing cannot erase layers.
     This is a section-normal collar, not a 3D normal extrusion at a tapered wall.
+
+    Dispatches on ``numerics.get("deformation_method", "elastic")``:
+    - ``"elastic"`` (default): collar-stiffened P1 plane-strain elasticity with
+      algebraically coupled seamless periodic boundaries (plus coupled
+      tangential wall sliding along exact CAD for stator blades). Shared
+      interfaces (``sliding_boundaries``) and section-wise morphed blades use
+      pinned-boundary P1 elasticity with tangential cap sliding.
+    - ``"rbf_tps"``: global thin-plate spline RBF with periodic-guide background.
+    - ``"harmonic"``: legacy inverse-squared-edge-length scalar graph Laplacian.
     """
 
-    def __init__(self, section, numerics, *, sliding_boundaries=()):
+    def __init__(
+        self,
+        section,
+        numerics,
+        *,
+        sliding_boundaries=(),
+        reference_curves=None,
+        pitch=None,
+        blade=None,
+    ):
         self.section = section
+        self.method = validate_deformation_method(numerics.get("deformation_method", "elastic"))
+        self.sliding_boundaries = tuple(sliding_boundaries)
+        if set(self.sliding_boundaries) - {"inlet", "outlet"}:
+            raise ValueError("Tangential sliding is supported on inlet/outlet caps only.")
+        self.collar = identify_protected_collar(section)
+        self.pitch = float(pitch) if pitch is not None else infer_section_pitch(section)
+        self._reference_curves = reference_curves
+        self._blade = blade
+        self._deformer = None
+        self._pinned_elastic = None
+        self.factor = None
+        self.coupling = None
+        self.tangential = None
+
         xy = section["xy"]
-        wall = np.unique(section["boundaries"]["blade"])
-        # Distance to sampled wall nodes estimates the protected layer stack.
-        distance = cKDTree(xy[wall]).query(xy)[0]
-        thickness = (
-            section["profile"]["stack_thickness"]
-            if section["profile"]["enabled"]
-            else 0
-        )
         outer = np.unique(
             np.concatenate(
                 [
@@ -131,99 +163,157 @@ class CoreDeformation:
                 ]
             )
         )
-        # Protect the full inflation stack, without pinning extra core rows.
-        # An artificial buffer can leave a narrow strip beside the periodics
-        # that inverts during span scaling although the actual layers fit.
-        # Nearest wall-node distance overestimates distance to a wall segment;
-        # hypot(thickness, half_max_edge) accounts for normal-layer nodes
-        # midway along a sampled wall edge. This remains a sampled-distance
-        # collar estimate for curved walls/corners; convexity and volume
-        # Jacobians are checked independently after each deformation.
-        wall_edges = xy[section["boundaries"]["blade"]]
-        half_max_edge = .5 * np.max(np.linalg.norm(wall_edges[:, 1] - wall_edges[:, 0], axis=1))
-        required = np.hypot(thickness, half_max_edge) if thickness else 0.0
-        clearance = float(np.min(distance[outer]))
-        if clearance <= required:
-            raise ValueError(
-                f"Insufficient sampled wall clearance to protect the full inflation stack "
-                f"(clearance {clearance:.4g} <= required {required:.4g} at "
-                f"{np.array2string(xy[outer[np.argmin(distance[outer])]], precision=4)}). "
-                "Increase the blade gap/domain clearance or reduce the requested inflation thickness."
-            )
-        self.collar = np.flatnonzero(distance <= required)
         self.fixed = np.union1d(self.collar, outer)
         self.free = np.setdiff1d(np.arange(len(xy)), self.fixed)
-        edges = np.unique(
-            np.sort(
-                np.concatenate(
-                    [
-                        np.column_stack(
-                            (cells[:, j], cells[:, (j + 1) % cells.shape[1]])
-                        )
-                        for cells in section["cells"].values()
-                        for j in range(cells.shape[1])
-                    ]
+
+        if self.method == "harmonic":
+            edges = np.unique(
+                np.sort(
+                    np.concatenate(
+                        [
+                            np.column_stack(
+                                (cells[:, j], cells[:, (j + 1) % cells.shape[1]])
+                            )
+                            for cells in section["cells"].values()
+                            for j in range(cells.shape[1])
+                        ]
+                    ),
+                    axis=1,
                 ),
-                axis=1,
-            ),
-            axis=0,
-        )
-        weights = 1 / np.sum((xy[edges[:, 1]] - xy[edges[:, 0]]) ** 2, axis=1)
-        adjacency = coo_matrix(
-            (
-                np.r_[weights, weights],
-                (np.r_[edges[:, 0], edges[:, 1]], np.r_[edges[:, 1], edges[:, 0]]),
-            ),
-            shape=(len(xy), len(xy)),
-        ).tocsc()
-        laplacian = diags(np.asarray(adjacency.sum(axis=1)).ravel()) - adjacency
-        self.factor = (
-            splu(laplacian[self.free][:, self.free].tocsc()) if len(self.free) else None
-        )
-        self.coupling = laplacian[self.free][:, self.fixed]
-        self.tangential = None
-        if sliding_boundaries:
-            if set(sliding_boundaries) - {"inlet", "outlet"}:
-                raise ValueError("Tangential sliding is supported on inlet/outlet caps only.")
-            # A physical shared interface fixes the cap's normal coordinate,
-            # not each node's circumferential coordinate. Let interior cap
-            # nodes slide along it; fixing their linear endpoint interpolation
-            # can pinch the thin core strip beyond a full inflation stack.
-            # Periodic-side nodes (including cap corners) remain prescribed,
-            # as do every blade/collar node. Single-row caps retain the original
-            # fully prescribed interpolation. Both sparse systems are factored
-            # once and reused at every span station.
-            anchored = np.unique(np.concatenate([
-                edges.ravel() for name, edges in section["boundaries"].items()
-                if name != "blade" and name not in sliding_boundaries]))
-            fixed = np.union1d(self.collar, anchored)
-            free = np.setdiff1d(np.arange(len(xy)), fixed)
-            factor = splu(laplacian[free][:, free].tocsc()) if len(free) else None
-            self.tangential = (fixed, free, factor, laplacian[free][:, fixed])
+                axis=0,
+            )
+            weights = 1 / np.sum((xy[edges[:, 1]] - xy[edges[:, 0]]) ** 2, axis=1)
+            adjacency = coo_matrix(
+                (
+                    np.r_[weights, weights],
+                    (np.r_[edges[:, 0], edges[:, 1]], np.r_[edges[:, 1], edges[:, 0]]),
+                ),
+                shape=(len(xy), len(xy)),
+            ).tocsc()
+            laplacian = diags(np.asarray(adjacency.sum(axis=1)).ravel()) - adjacency
+            self.factor = (
+                splu(laplacian[self.free][:, self.free].tocsc()) if len(self.free) else None
+            )
+            self.coupling = laplacian[self.free][:, self.fixed]
+            if self.sliding_boundaries:
+                anchored = np.unique(np.concatenate([
+                    edges.ravel() for name, edges in section["boundaries"].items()
+                    if name != "blade" and name not in self.sliding_boundaries]))
+                fixed = np.union1d(self.collar, anchored)
+                free = np.setdiff1d(np.arange(len(xy)), fixed)
+                factor = splu(laplacian[free][:, free].tocsc()) if len(free) else None
+                self.tangential = (fixed, free, factor, laplacian[free][:, fixed])
+        elif self.method == "rbf_tps":
+            self._deformer = SectionDeformer(
+                "rbf_tps",
+                section,
+                reference_curves,
+                self.pitch,
+                background_mode="periodic_guide" if reference_curves is not None else "scale",
+                sliding_boundaries=self.sliding_boundaries,
+            )
+        else:
+            if self.sliding_boundaries:
+                self._deformer = SectionDeformer(
+                    "elastic",
+                    section,
+                    reference_curves,
+                    self.pitch,
+                    background_mode="scale",
+                    sliding_boundaries=self.sliding_boundaries,
+                )
+            elif supports_wall_sliding(blade) and numerics.get("wall_sliding", True):
+                try:
+                    self._deformer = TangentialWallSlideDeformer(section, blade, self.pitch)
+                except RuntimeError as exc:
+                    logger.warning(
+                        "Wall sliding unavailable (%s); falling back to seamless P1 elasticity.",
+                        exc,
+                    )
+                    self._deformer = SeamlessPeriodicDeformer(
+                        "elastic", section, self.pitch, free_periodic_y=True
+                    )
+            else:
+                self._deformer = SeamlessPeriodicDeformer(
+                    "elastic", section, self.pitch, free_periodic_y=True
+                )
+
+    def _caps_match_scaled(self, scale, target, offset):
+        off_y = float(offset[1])
+        for name in ("inlet", "outlet"):
+            ids = np.unique(self.section["boundaries"][name])
+            expected_y = float(np.mean(self.section["xy"][ids, 1])) * scale + off_y
+            target_y = np.asarray(target[name], dtype=float)[:, 1]
+            if not np.allclose(target_y, expected_y, rtol=0.0, atol=1e-6):
+                return False
+        return True
 
     def deform(self, scale, reference, target, pitch, offset=(0.0, 0.0), wall_move=None, periodic_shift=None):
         """Match a new section while keeping opposite periodic nodes paired; offset: edge-stacking translation;
         wall_move: per-node displacement of the blade wall and collar (section-wise blades, meshing.section_morph)."""
-        warped = self.section["xy"] * scale + np.asarray(offset, dtype=float)
-        result = warped.copy()
-        if wall_move is not None:
-            result[self.collar] += wall_move[self.collar]  # Prescribed like the outer boundaries: spread into the core
-        for name, edges in self.section["boundaries"].items():
-            if name != "blade":
-                ids = np.unique(edges)
-                result[ids] = meridional.corresponding_boundary(
-                    self.section["xy"][ids], name, reference, target
+        off = np.asarray(offset, dtype=float)
+        if self.method == "harmonic":
+            warped = self.section["xy"] * scale + off
+            result = warped.copy()
+            if wall_move is not None:
+                result[self.collar] += wall_move[self.collar]  # Prescribed like the outer boundaries: spread into the core
+            for name, edges in self.section["boundaries"].items():
+                if name != "blade":
+                    ids = np.unique(edges)
+                    result[ids] = meridional.corresponding_boundary(
+                        self.section["xy"][ids], name, reference, target
+                    )
+            if periodic_shift is not None:  # Section-wise blades: periodic lines follow the blade tangentially
+                result += periodic_shift
+            prescribed = result[self.fixed] - warped[self.fixed]
+            if self.factor is not None:
+                result[self.free] += self.factor.solve(-self.coupling @ prescribed)
+            if self.tangential is not None:
+                fixed, free, factor, coupling = self.tangential
+                if factor is not None:
+                    displacement = result[fixed, 0] - warped[fixed, 0]
+                    result[free, 0] = warped[free, 0] + factor.solve(-coupling @ displacement)
+        elif self.method == "rbf_tps":
+            result, _ = self._deformer.deform(
+                scale,
+                target,
+                meridional.corresponding_boundary,
+                offset=off,
+                wall_move=wall_move,
+                periodic_shift=periodic_shift,
+                reference_curves=reference,
+            )
+        else:
+            if (
+                isinstance(self._deformer, (SeamlessPeriodicDeformer, TangentialWallSlideDeformer))
+                and wall_move is None
+                and periodic_shift is None
+                and self._caps_match_scaled(scale, target, off)
+            ):
+                result, _ = self._deformer.deform(scale, offset=off)
+            else:
+                if isinstance(self._deformer, SectionDeformer):
+                    solver = self._deformer
+                else:
+                    if self._pinned_elastic is None:
+                        self._pinned_elastic = SectionDeformer(
+                            "elastic",
+                            self.section,
+                            self._reference_curves,
+                            self.pitch,
+                            background_mode="scale",
+                            sliding_boundaries=self.sliding_boundaries,
+                        )
+                    solver = self._pinned_elastic
+                result, _ = solver.deform(
+                    scale,
+                    target,
+                    meridional.corresponding_boundary,
+                    offset=off,
+                    wall_move=wall_move,
+                    periodic_shift=periodic_shift,
+                    reference_curves=reference,
                 )
-        if periodic_shift is not None:  # Section-wise blades: periodic lines follow the blade tangentially
-            result += periodic_shift
-        prescribed = result[self.fixed] - warped[self.fixed]
-        if self.factor is not None:
-            result[self.free] += self.factor.solve(-self.coupling @ prescribed)
-        if self.tangential is not None:
-            fixed, free, factor, coupling = self.tangential
-            if factor is not None:
-                displacement = result[fixed, 0] - warped[fixed, 0]
-                result[free, 0] = warped[free, 0] + factor.solve(-coupling @ displacement)
         if not np.allclose(
             result[self.section["slave"]] - result[self.section["master"]],
             [pitch, 0],
@@ -1027,9 +1117,16 @@ def volume_mesh(section, design, config, output_dir, *, progress=None):
             q = section["xy"]
         else:
             if deformation is None:
-                emit(progress, "Factor the sparse core deformation matrix")
-                deformation = CoreDeformation(section, numerics,
-                    sliding_boundaries=tuple(design.assembly.get("interfaces", {})))
+                method = validate_deformation_method(numerics.get("deformation_method", "elastic"))
+                emit(progress, f"Factor the sparse core deformation matrix ({method})")
+                deformation = CoreDeformation(
+                    section,
+                    numerics,
+                    sliding_boundaries=tuple(design.assembly.get("interfaces", {})),
+                    reference_curves=design.curves,
+                    pitch=design.meridional_channel.pitch,
+                    blade=design.blade,
+                )
             _, target = design.section(float(value))
             blade_eta = min(float(value) / gap["eta_tip"], 1.0) if gap else value  # morph spans the blade only
             move = morph.displacement(blade_eta, scale, offset, deformation.collar) if morph else None
@@ -1075,6 +1172,11 @@ def volume_mesh(section, design, config, output_dir, *, progress=None):
             "section_nodes": len(section["xy"]), "volume_nodes": len(xyz),
             "span_stations": eta.tolist(), "quality": validation,
             "periodic_method": design.curves.get("periodic_method", "curvature"),
+            "deformation_method": (
+                deformation.method
+                if deformation is not None
+                else validate_deformation_method(numerics.get("deformation_method", "elastic"))
+            ),
             "elapsed_s": perf_counter() - start,
             "inflation_profile": section["profile"], "core_transition": section["transition"],
             "periodic_transform_left_to_right": design.meridional_channel.periodic_transform().tolist(),

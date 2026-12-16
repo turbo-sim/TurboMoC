@@ -12,9 +12,11 @@ def validate_mesh_configuration(mesh):
     """Validate reusable section/span/export controls independently of a blade provider."""
     from turbo_moc.geometry import meridional_channel as geo
     from turbo_moc.meshing import mesh_2d as msh2, mesh_3d as msh
+    from turbo_moc.meshing.deformation import validate_deformation_method
 
     msh.pyvista_options(mesh.get("pyvista", {}))
     geo.span_stations(mesh["numerics"])
+    validate_deformation_method(mesh["numerics"].get("deformation_method", "elastic"))
     # The section numerical/plot validation applies, but swept rows have seven BCs.
     msh2.validate_mesh_settings(mesh | {"cgns": {"enabled": False}, "report": {"enabled": False}})
     cgns = mesh["cgns"]
@@ -130,6 +132,7 @@ def normalize(config):
                 raise ValueError("Use control_point_offsets or control_point_displacements, not both.")
     if isinstance(result["mesh"].get("numerics"), dict):
         result["mesh"]["numerics"].setdefault("recombine_minimum_quality", 0.1)
+        result["mesh"]["numerics"].setdefault("deformation_method", "elastic")
     view = result["mesh"].setdefault("visualization", {})
     for name, value in VIEW_DEFAULTS.items():
         view.setdefault(name, value)

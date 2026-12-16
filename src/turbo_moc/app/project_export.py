@@ -24,7 +24,7 @@ def _mesh_inputs(row, stage):
     geometry = {k: v for k, v in row["geometry"].items() if k != "axial_interspace_mm"}
     ignored = {"verbosity", "terminal_output"}
     if stage == "reference":
-        ignored.update(("span_layers", "span_stretch"))
+        ignored.update(("span_layers", "span_stretch", "deformation_method"))
     numerics = {k: v for k, v in row["mesh"]["numerics"].items() if k not in ignored}
     cgns = {k: v for k, v in row["mesh"]["cgns"].items() if k != "enabled"}
     # JSON round trip: job snapshots are stored as JSON (string keys, e.g. control_point_displacements), the live

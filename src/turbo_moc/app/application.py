@@ -300,6 +300,18 @@ def controls(value, prefix, row_id, *, hidden_paths=()):
                 value=item,
                 clearable=False,
             )
+        elif path == "mesh.numerics.deformation_method":
+            widget = dcc.Dropdown(
+                id=identifier,
+                options=[
+                    {"label": "P1 elasticity (seamless + wall sliding)", "value": "elastic"},
+                    {"label": "Thin-plate spline RBF", "value": "rbf_tps"},
+                    {"label": "Harmonic 1/L² (legacy)", "value": "harmonic"},
+                ],
+                value=item,
+                clearable=False,
+                searchable=False,
+            )
         elif name in ("solver", "parametrization_type"):
             options = {"solver": ["conventional", "mln"],
                 "parametrization_type": ["conventional", "vortex"]}[name]
@@ -320,6 +332,13 @@ def controls(value, prefix, row_id, *, hidden_paths=()):
                      "Higher values can retain more triangles. This is not a maximum skewness "
                      "limit; inspect the final 2D and 3D mesh quality.")
         label = "Blade parametrization" if path == "blade_geometry.parametrization" else name.replace("_", " ")
+        if path == "mesh.numerics.deformation_method":
+            label = "3D deformation method"
+            title = ("Spanwise 2D-to-3D section deformation method. "
+                     "P1 elasticity (default): collar-stiffened vector elasticity with seamless "
+                     "periodic boundaries and tangential wall sliding along exact stator CAD. "
+                     "Thin-plate spline RBF: global radial-basis interpolation with periodic-guide background. "
+                     "Harmonic 1/L² (legacy): original scalar graph Laplacian.")
         if path == "blade_geometry.parametrization":
             title = ("Symmetric: the pressure side mirrors the MoC nozzle wall. "
                      "Asymmetric: only the suction side follows the MoC wall; the pressure side is one circular arc.")
@@ -592,12 +611,17 @@ def sidebar(project):
             open=False, className="settings design row-settings", **{"data-row": identifier}))
         config = project_model.row_configuration(project, identifier)
         numerics = config["mesh"]["numerics"]
-        section = {k: v for k, v in numerics.items() if k not in ("span_layers", "span_stretch")}
+        section = {k: v for k, v in numerics.items()
+                   if k not in ("span_layers", "span_stretch", "deformation_method")}
+        span_numerics = {
+            "span_layers": numerics["span_layers"],
+            "span_stretch": numerics["span_stretch"],
+            "deformation_method": numerics.get("deformation_method", "elastic"),
+        }
         mesh_fields = [
                 group("2D mesh · physical mm" if family == "linear" else "2D mesh · reference conformal mm",
                       controls(section, "mesh.numerics", identifier)),
-                group("Span discretization", controls({k: numerics[k] for k in
-                    ("span_layers", "span_stretch")}, "mesh.numerics", identifier)),
+                group("Span discretization", controls(span_numerics, "mesh.numerics", identifier)),
                 group("Mesh visualization", controls(config["mesh"]["visualization"],
                     "mesh.visualization", identifier)),
                 html.Small("Edge widths are display pixels; they do not require remeshing."),
