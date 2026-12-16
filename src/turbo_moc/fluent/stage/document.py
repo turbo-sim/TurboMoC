@@ -145,9 +145,12 @@ def design_conditions(results, figures):
     check, rotor_in = results.starting, results.rotor_in
     state = results.state
     incidence = rotor_in["beta"] - check["beta_inlet"]
+    q0 = state.get("Q0")
+    stator_inlet_desc = (f"P₀ = {results.P0 / 1e3:.1f} kPa, vapour quality {q0:.3f}"
+                         if q0 is not None and q0 == q0
+                         else f"P₀ = {results.P0 / 1e3:.1f} kPa, T₀ = {state['T0']:.2f} K (single phase)")
     rows = [
-        ["Stator inlet", f"P₀ = {results.P0 / 1e3:.1f} kPa, vapour quality {state['Q0']:.3f} "
-                         "(just inside the dome from the saturated liquid)"],
+        ["Stator inlet", stator_inlet_desc],
         ["Rotor relative total", f"P₀,rel = {results.rotor_design['P0_rel'] / 1e3:.1f} kPa, " + (
             f"vapour quality {results.rotor_design['Q0_rel']:.3f}" if results.rotor_design["Q0_rel"] == results.rotor_design["Q0_rel"]
             else f"T₀,rel = {results.rotor_design['T0_rel']:.2f} K (single phase)")],
@@ -205,8 +208,11 @@ def report_blocks(results, figures, options):
     """Ordered document content for the stage report."""
     lookup = {row[0]: row for row in results.performance}
     point, state, blades = results.point, results.state, results.blades
+    q0 = state.get("Q0")
+    inlet_chip = (("Inlet quality", f"{q0:.3f}") if q0 is not None and q0 == q0
+                  else ("T₀", f"{state['T0']:.2f} K"))
     operating = [("Fluid", state["fluid_name"]), ("P₀", f"{results.P0 / 1e3:.1f} kPa"),
-                 ("Inlet quality", f"{state['Q0']:.3f}"),
+                 inlet_chip,
                  ("Exit pressure", f"{point['rotor_exit_pressure'] / 1e3:.2f} kPa"),
                  ("Speed", f"{abs(point['rpm']):.0f} rpm"),
                  ("Blades", f"{blades['stator_1']} stator / {blades['rotor_1']} rotor"),

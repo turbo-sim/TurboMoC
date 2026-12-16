@@ -119,7 +119,8 @@ def extract(case_file, setup, data_dir, options, radii):
     data_dir.mkdir(parents=True, exist_ok=True)
     solver = pyfluent.launch_fluent(product_version=options["product_version"], mode="solver", dimension=3,
                                     precision="double", processor_count=options["processor_count"],
-                                    ui_mode="no_gui", start_timeout=options["start_timeout"], cwd=str(data_dir))
+                                    ui_mode="no_gui", start_timeout=options["start_timeout"], cwd=str(data_dir),
+                                    start_watchdog=False)
     try:
         settings = solver.settings
         settings.file.read_case_data(file_name=str(case_file))

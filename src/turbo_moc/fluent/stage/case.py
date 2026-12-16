@@ -120,6 +120,8 @@ def configure_boundaries(settings, zones, state, point, options):
     inlet.turbulence.turbulent_viscosity_ratio = options["turbulence_viscosity_ratio"]
     outlet = bc.pressure_outlet[zones[f"{ROTOR}_outlet"]]
     outlet.momentum.gauge_pressure.value = point["rotor_exit_pressure"]
+    if options.get("radial_equilibrium_outlet", False):
+        outlet.momentum.radial_equilibrium_pressure_distribution = True
     outlet.turbulence.turbulence_specification = "Intensity and Viscosity Ratio"
     outlet.turbulence.backflow_turbulent_intensity = options["turbulence_intensity"]
     outlet.turbulence.backflow_turbulent_viscosity_ratio = options["turbulence_viscosity_ratio"]
@@ -251,6 +253,8 @@ def configure_rotor_only(solver, mesh_file, state, expressions, point, options, 
     inlet.turbulence.turbulent_viscosity_ratio = options["turbulence_viscosity_ratio"]
     outlet = bc.pressure_outlet[zones[f"{ROTOR}_outlet"]]
     outlet.momentum.gauge_pressure.value = point["rotor_exit_pressure"]
+    if options.get("radial_equilibrium_outlet", False):
+        outlet.momentum.radial_equilibrium_pressure_distribution = True
     outlet.turbulence.turbulence_specification = "Intensity and Viscosity Ratio"
     outlet.turbulence.backflow_turbulent_intensity = options["turbulence_intensity"]
     outlet.turbulence.backflow_turbulent_viscosity_ratio = options["turbulence_viscosity_ratio"]
