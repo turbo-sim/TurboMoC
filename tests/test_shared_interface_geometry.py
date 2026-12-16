@@ -62,7 +62,7 @@ def test_boundary_correspondence_retains_native_spline_parameters():
     design = geometry.build_design(nozzle, config)
     target = design.section(0.)[1]
     parameters = np.array([.13, .41, .88])
-    for name in ("inlet_spline", "convergent_spline", "outlet_spline"):
+    for name in ("inlet_spline", "blade_reference_spline", "outlet_spline"):
         for side, sign in (("periodic_left", -1), ("periodic_right", 1)):
             offset = [sign * design.meridional_channel.pitch / 2, 0.]
             nodes = design.curves[name](parameters) + offset

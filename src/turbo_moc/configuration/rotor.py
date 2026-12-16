@@ -120,7 +120,7 @@ def validate_rotor_configuration(config):
     after switching design mode). Dependency readiness is checked at execution.
     """
     from turbo_moc.geometry.meridional_channel import validate_machine
-    from turbo_moc.geometry.passage_2d import validate_domain_shift, validate_flow_domain_settings
+    from turbo_moc.geometry.passage_2d import validate_flow_domain_settings, validate_periodic_method
 
     required = {"parametrization_type", "meridional_channel", "rotor_design",
                 "inlet_coupling", "flow_domain", "mesh", "workflow"}
@@ -191,7 +191,7 @@ def validate_rotor_configuration(config):
         raise ValueError(f"flow_domain requires {tuple(FLOW_DOMAIN_DEFAULTS)}.")
     domain = to_flat(domain)
     validate_flow_domain_settings({name: domain[name] for name in SMOOTH_FIELDS})
-    validate_domain_shift(domain["domain_shift_mode"], domain["domain_shift"])
+    validate_periodic_method(domain.get("periodic_method", "curvature"))
     for name in ("inlet_chords", "outlet_chords"):
         _finite(domain[name], f"flow_domain.{name}", minimum=0, strict=True)
     validate_mesh_configuration(config["mesh"])

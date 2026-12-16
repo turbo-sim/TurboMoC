@@ -1755,13 +1755,14 @@ def main(config_file, output_dir="output", *, row_id=None):
         # The figure shows these construction curves and the domain we will mesh.
         log.step(logger, 3, total_steps, "Build blade geometry and periodic passage")
         blade, curves = build_geometry(nozzle, config)
+        cl = geo.assess_clearance(blade, curves)
         log.summary(
             logger,
             "Geometry",
             {
                 "Stator pitch": f"{blade['pitch']:.4f} mm",
-                "Domain shift method": curves["domain_shift_mode"],
-                "Domain shift": f"{curves['shift_mm']:+.4f} mm ({curves['domain_shift']:+.5f} pitch)",
+                "Periodic boundary method": curves.get("periodic_method", "curvature"),
+                "Periodic clearance": f"{cl['minimum_clearance']:.4f} mm (L={cl['left_clearance']:.4f}, R={cl['right_clearance']:.4f})",
             },
         )
         # Avoid constructing a figure when neither export nor viewing is wanted.

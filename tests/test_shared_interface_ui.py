@@ -32,10 +32,15 @@ def test_internal_extension_controls_are_hidden_but_solo_values_are_retained():
 
     for row, internal in ((stator, "outlet"), (rotor, "inlet")):
         group = application.flow_domain_controls(project, row)
+        paths = []
         for wrapper in labels(group):
             widget = wrapper.children[1]
+            paths.append(widget.id["path"])
             hidden = widget.id["path"] == f"flow_domain.{internal}.extension_length"
             assert wrapper.style == ({"display": "none"} if hidden else {})
+        assert "flow_domain.periodic_method" in paths
+        assert "flow_domain.domain_shift_mode" not in paths
+        assert "flow_domain.domain_shift_value" not in paths
         solo = projects.set_design_mode(project, row["role"])
         assert not application.internal_domain_sides(solo, row["id"])
     assert project == original

@@ -53,8 +53,7 @@ rows:
         '21': 0.0115
         '22': 0.007
     flow_domain:
-      domain_shift_mode: auto
-      domain_shift_value: 0
+      periodic_method: curvature
       number_of_points: 120
       inlet:
         extension_type: bspline

@@ -290,9 +290,18 @@ def controls(value, prefix, row_id, *, hidden_paths=()):
             widget = dcc.Dropdown(id=identifier, options=[
                 {"label": "Yes", "value": True}, {"label": "No", "value": False}],
                 value=item, clearable=False)
-        elif name in ("solver", "domain_shift_mode", "parametrization_type"):
+        elif name == "periodic_method" and prefix == "flow_domain":
+            widget = dcc.Dropdown(
+                id=identifier,
+                options=[
+                    {"label": "Curvature-optimized corridor", "value": "curvature"},
+                    {"label": "Euclidean medial spline", "value": "euclidean"},
+                ],
+                value=item,
+                clearable=False,
+            )
+        elif name in ("solver", "parametrization_type"):
             options = {"solver": ["conventional", "mln"],
-                "domain_shift_mode": ["auto", "manual"],
                 "parametrization_type": ["conventional", "vortex"]}[name]
             widget = dcc.Dropdown(id=identifier, options=options, value=item, clearable=False)
         else:
@@ -316,10 +325,13 @@ def controls(value, prefix, row_id, *, hidden_paths=()):
                      "Asymmetric: only the suction side follows the MoC wall; the pressure side is one circular arc.")
         if prefix.startswith("flow_domain"):
             label = {"extension_length": "Extension length [chords]",
-                     "domain_shift_value": "Domain shift value [pitch]",
+                     "periodic_method": "Periodic boundary method",
                      "axial_tangent": "Axial tangent [-]",
                      "blade_tangent": "Blade tangent [-]"}.get(name, label.capitalize())
-            if name == "extension_length":
+            if name == "periodic_method":
+                title = ("Curvature-optimized corridor (default): maximizes wall clearance and minimizes "
+                         "bending energy across span. Euclidean medial spline: closed-form geometric bisector.")
+            elif name == "extension_length":
                 title = "Extension distance divided by the row's reference chord; the existing chord-based convention is unchanged."
             elif name == "number_of_points":
                 title = "Curve sampling points, not mesh nodes."

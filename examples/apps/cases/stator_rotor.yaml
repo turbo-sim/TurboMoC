@@ -49,8 +49,7 @@ rows:
       num_baseline_points: 500
       num_curve_points: 500
     flow_domain:
-      domain_shift_mode: auto
-      domain_shift_value: 0.0  # Manual pitchwise shift / pitch [-]; ignored in auto mode
+      periodic_method: curvature
       number_of_points: 120  # Curve samples, not mesh nodes
       inlet:
         extension_type: bspline  # bspline or straight; tangent handles apply only to bspline
@@ -147,8 +146,7 @@ rows:
         type: actual
         value: 1000.0  # RPM; dimensionless modes reference the stator back pressure
     flow_domain:
-      domain_shift_mode: auto
-      domain_shift_value: 0.0  # Manual pitchwise shift / pitch [-]; ignored in auto mode
+      periodic_method: curvature
       number_of_points: 120  # Curve samples, not mesh nodes
       inlet:
         extension_type: bspline  # bspline or straight; tangent handles apply only to bspline

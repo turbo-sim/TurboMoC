@@ -953,7 +953,8 @@ def reference_mesh(design, config, output_dir, *, progress=None):
         save_section(directory, section, design)
         summary.update(section_nodes=len(section["xy"]),
                        section_cells=sum(len(v) for v in section["cells"].values()),
-                       elapsed_s=perf_counter() - start, shift_mm=design.curves["shift_mm"],
+                       elapsed_s=perf_counter() - start,
+                       periodic_method=design.curves.get("periodic_method", "curvature"),
                        inflation_profile=section["profile"], core_transition=section["transition"])
         summary["coordinate_basis"] = "linear_physical" if design.meridional_channel.is_linear else "annular_conformal"
         if not design.meridional_channel.is_linear:
@@ -1073,7 +1074,8 @@ def volume_mesh(section, design, config, output_dir, *, progress=None):
             "geometry": design.meridional_channel.definition.to_dict(), "cells": counts,
             "section_nodes": len(section["xy"]), "volume_nodes": len(xyz),
             "span_stations": eta.tolist(), "quality": validation,
-            "shift_mm": design.curves["shift_mm"], "elapsed_s": perf_counter() - start,
+            "periodic_method": design.curves.get("periodic_method", "curvature"),
+            "elapsed_s": perf_counter() - start,
             "inflation_profile": section["profile"], "core_transition": section["transition"],
             "periodic_transform_left_to_right": design.meridional_channel.periodic_transform().tolist(),
             "coordinate_basis": "row_local_cartesian",

@@ -448,12 +448,13 @@ def scale_flow_domain(domain, scale, origin):
             curves[name] = (value - origin) * scale
         else:
             curves[name] = value
-    curves["shift_mm"] = domain["shift_mm"] * scale
+    if "shift_mm" in domain:
+        curves["shift_mm"] = domain["shift_mm"] * scale
     return curves
 
 
-def build_section(nozzle, config, meridional_channel, eta=0.5, *, template=None):
-    """Fit the MoC blade and center a blade-count-based passage.
+def build_section(nozzle, config, meridional_channel, eta=0.5, *, template=None, assembly=None):
+    """Fit the MoC blade and build an intrinsically centered curvilinear passage.
 
     Both coordinates share a scale; independent 0–1 normalization is avoided.
     Conformal chord fraction xi=-q_y/conformal_chord is 0–1 over the blade.
@@ -472,20 +473,21 @@ def build_section(nozzle, config, meridional_channel, eta=0.5, *, template=None)
     origin = contour[np.argmax(contour[:, 1])]
     chord = np.ptp(contour[:, 1])
     scale = meridional_channel.reference_radius * meridional_channel.prime_chord(eta) / chord
-    # Alter passage pitch, not the already fitted blade coordinates.
-    raw["pitch"] = meridional_channel.pitch / scale
+    blade = scale_blade(raw, scale, origin)
+    blade["pitch"] = meridional_channel.pitch
     passage = config["passage"]
-    domain = planar.generate_flow_domain(
-        raw,
+    interfaces = (assembly or {}).get("interfaces") or {}
+    section_scales = tuple(float(meridional_channel.section_scale(e)) for e in (0.0, 0.5, 1.0))
+    curves = planar.generate_flow_domain(
+        blade,
         wall,
         inlet_chords=passage["inlet_chords"],
         outlet_chords=passage["outlet_chords"],
         smooth=passage.get("smooth", {}),
-        domain_shift_mode=passage.get("domain_shift_mode", "auto"),
-        domain_shift=passage.get("domain_shift", 0),
+        periodic_method=passage.get("periodic_method", "curvature"),
+        section_scales=section_scales,
+        max_inlet_lead_mm=0.0 if "inlet" in interfaces else None,
     )
-    curves = scale_flow_domain(domain, scale, origin)
-    blade = scale_blade(raw, scale, origin)
     clearance = planar.assess_clearance(blade, curves)
     if not clearance["contained"]:
         raise ValueError(

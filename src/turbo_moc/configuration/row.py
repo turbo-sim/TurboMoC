@@ -68,8 +68,8 @@ def _validate_shared(config):
         )
     geo.validate_machine(config["machine"])
     planar_geometry.validate_flow_domain_settings(config["passage"].get("smooth", {}))
-    planar_geometry.validate_domain_shift(
-        config["passage"]["domain_shift_mode"], config["passage"]["domain_shift"]
+    planar_geometry.validate_periodic_method(
+        config["passage"].get("periodic_method", "curvature")
     )
     for name in ("inlet_chords", "outlet_chords"):
         if not np.isfinite(config["passage"][name]) or config["passage"][name] <= 0:
