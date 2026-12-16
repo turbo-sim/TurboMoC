@@ -346,7 +346,23 @@ def _close_blade_le_te(lower, upper, pitch, beta_inlet_rad, beta_outlet_rad,
     return closed_x, closed_y, diagnostics
 
 
-def _displacement_thickness(manager, x, y, nu, length_scale, viscosity, factor=1.0):
+def _cut_wall(wall, x_cut):
+    """Open wall {"x","y"} truncated at the first crossing of x = x_cut (end point interpolated); also returns the
+    wall's flow angle [rad] at the cut, from the last two points."""
+    x, y = np.asarray(wall["x"], dtype=float), np.asarray(wall["y"], dtype=float)
+    after = np.nonzero(x >= x_cut)[0]
+    after = after[after > 0]
+    if len(after) == 0:
+        raise ValueError(f"tail_cut beyond the wall's trailing edge (x_cut {x_cut:.4f}, wall ends at {x.max():.4f})")
+    i = int(after[0])
+    w = (x_cut - x[i - 1]) / (x[i] - x[i - 1])
+    xs = np.append(x[:i], x_cut)
+    ys = np.append(y[:i], y[i - 1] + w * (y[i] - y[i - 1]))
+    angle = float(np.arctan2(y[i] - y[i - 1], x[i] - x[i - 1]))
+    return {"x": xs.tolist(), "y": ys.tolist()}, angle
+
+
+def _displacement_thickness(manager, x, y, nu, length_scale, viscosity, factor=1.0, method="flat_plate"):
     """Turbulent flat-plate displacement thickness along one wall, from the leading edge, in wall units.
 
     delta* = 0.046 s Re_s^-0.2 (1/7 power law), with Re_s from the local edge state of the vortex design
@@ -354,12 +370,75 @@ def _displacement_thickness(manager, x, y, nu, length_scale, viscosity, factor=1
     wall unit). Fully turbulent from the leading edge, no pressure-gradient history: a first-order allowance
     in the spirit of Bufi's RODEC correction. A barotropic boundary layer has no density change across it
     (rho = rho(p), p constant across the layer), so the incompressible form applies.
+    ``method="head"``: integral method with the wall's pressure gradient instead (`_head_integral`); the CFD suction-
+    side delta* in the rear recompression is 2-4 x the flat plate (doe/bl_check.py, 2026-12-03).
     """
     s = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))]) * length_scale
     V = np.array([manager.V_of_nu(float(value)) for value in nu])
     rho = np.array([float(manager.rho_of_V(value)) for value in V])
+    if method == "head":
+        return factor * _head_integral(s, V, rho, viscosity)[0] / length_scale
     reynolds = np.maximum(rho * V * s / viscosity, 1.0)
     return factor * 0.046 * s * reynolds ** -0.2 / length_scale
+
+
+H_SEPARATION = 2.4  # Head's method: turbulent separation for a shape factor of about 2.0-2.4 (Cebeci & Bradshaw)
+
+
+def _head_H1(H):
+    H = np.maximum(H, 1.11)
+    return np.where(H <= 1.6, 3.3 + 0.8234 * (H - 1.1) ** -1.287, 3.3 + 1.5501 * (H - 0.6778) ** -3.064)
+
+
+def _head_H(H1):
+    """Inverse of _head_H1 (monotone decreasing), by bisection on a table."""
+    table = np.linspace(1.11, 3.5, 2000)
+    h1 = _head_H1(table)
+    return float(np.interp(H1, h1[::-1], table[::-1]))
+
+
+def _head_integral(s, V, rho, viscosity):
+    """Turbulent integral boundary layer with the pressure gradient of the design's own edge velocity (2026-12-03).
+
+    Momentum integral, edge density varying along the wall (barotropic: no density change across the layer):
+        d theta/ds = Cf/2 - theta [(H + 2) dV/ds / V + d rho/ds / rho]
+    Head's entrainment equation, d(rho V theta H1)/ds = rho V F(H1), F = 0.0306 (H1 - 3)^-0.6169, with Head's H1(H)
+    and the Ludwieg-Tillmann skin friction Cf = 0.246 10^(-0.678 H) Re_theta^-0.268. Start: turbulent 1/7 flat plate
+    at the first station (theta = 7/72 x 0.37 s Re_s^-0.2, H 1.286). Marched with Heun steps on the wall stations; H is
+    capped at H_SEPARATION past separation (the method does not hold there). Returns delta* [m], theta [m], H and the
+    first arc length [m] where H reaches H_SEPARATION (None if attached)."""
+    s, V, rho = map(np.asarray, (s, V, rho))
+    dV, drho = np.gradient(V, s, edge_order=1), np.gradient(rho, s, edge_order=1)
+    n = len(s)
+    theta, H = np.zeros(n), np.zeros(n)
+    s0 = max(s[1], 1e-6)
+    theta[0] = 7 / 72 * 0.37 * s0 * max(rho[0] * V[0] * s0 / viscosity, 1.0) ** -0.2
+    H[0] = 1.286
+    sep = None
+
+    def rhs(i, th, h):
+        re_t = max(rho[i] * V[i] * th / viscosity, 10.0)
+        cf = 0.246 * 10 ** (-0.678 * h) * re_t ** -0.268
+        dth = cf / 2 - th * ((h + 2) * dV[i] / V[i] + drho[i] / rho[i])
+        h1 = float(_head_H1(h))
+        F = 0.0306 * max(h1 - 3.0, 1e-3) ** -0.6169
+        # d(rho V theta H1)/ds = rho V F  ->  dH1/ds = [F - H1 (d theta/ds + theta (dV/V + drho/rho))] / theta
+        dh1 = (F - h1 * (dth + th * (dV[i] / V[i] + drho[i] / rho[i]))) / th
+        return dth, dh1
+
+    for i in range(n - 1):
+        ds = s[i + 1] - s[i]
+        th, h = theta[i], H[i]
+        h1 = float(_head_H1(h))
+        a_th, a_h1 = rhs(i, th, h)
+        th_p = max(th + ds * a_th, 1e-9)
+        h_p = min(max(_head_H(h1 + ds * a_h1), 1.11), H_SEPARATION)
+        b_th, b_h1 = rhs(i + 1, th_p, h_p)
+        theta[i + 1] = max(th + 0.5 * ds * (a_th + b_th), 1e-9)
+        H[i + 1] = min(max(_head_H(h1 + 0.5 * ds * (a_h1 + b_h1)), 1.11), H_SEPARATION)
+        if sep is None and H[i + 1] >= H_SEPARATION:
+            sep = float(s[i + 1])
+    return H * theta, theta, H, sep
 
 
 def _offset_into_blade(wall, other, thickness):
@@ -643,6 +722,7 @@ def design_rotor_vortex_blade(
     te_ellipse_ratio=None,
     boundary_layer=None,
     te_thickness_ratio=None,
+    flare=None,
 ):
     """
     Design a supersonic rotor blade section by the vortex-flow method,
@@ -752,13 +832,20 @@ def design_rotor_vortex_blade(
     nu_upper = manager.nu_of_V(V_upper)
 
     beta_inlet_rad = np.radians(beta_inlet)
-    beta_outlet_rad = _solve_beta_outlet(manager, V_inlet, V_outlet, beta_inlet_rad)
+    flare_diag = None
+    if flare is not None:
+        # Span-flared channel (2026-11-28): quasi-3D characteristic outlet transition, exit angle from continuity with
+        # the height ratio (core.vortex_blade_flared). ``flare`` is the meridional channel's {ratio, end[, start]}.
+        from turbo_moc.core.vortex_blade_flared import flared_surfaces
+        pressure, suction, beta_outlet_rad, flare_diag = flared_surfaces(
+            manager, nu_inlet, nu_outlet, nu_lower, nu_upper, beta_inlet_rad, flare, num_points=num_points)
+    else:
+        beta_outlet_rad = _solve_beta_outlet(manager, V_inlet, V_outlet, beta_inlet_rad)
+        pressure = _surface(manager, nu_inlet, nu_outlet, nu_lower,
+                             beta_inlet_rad, beta_outlet_rad, is_upper=False, num_points=num_points)
+        suction = _surface(manager, nu_inlet, nu_outlet, nu_upper,
+                            beta_inlet_rad, beta_outlet_rad, is_upper=True, num_points=num_points)
     beta_outlet = float(np.degrees(beta_outlet_rad))
-
-    pressure = _surface(manager, nu_inlet, nu_outlet, nu_lower,
-                         beta_inlet_rad, beta_outlet_rad, is_upper=False, num_points=num_points)
-    suction = _surface(manager, nu_inlet, nu_outlet, nu_upper,
-                        beta_inlet_rad, beta_outlet_rad, is_upper=True, num_points=num_points)
 
     # TN D-4421 "CALCULATE G*": extend the upper surface's own inlet-far
     # point along beta_inlet until it reaches the lower surface's own
@@ -830,15 +917,46 @@ def design_rotor_vortex_blade(
         walls_x = np.concatenate([blade_lower["x"], blade_upper["x"]])
         length_scale = float(boundary_layer["chord"]) / float(np.ptp(walls_x))
         factor = float(boundary_layer.get("factor", 1.0))
+        bl_method = str(boundary_layer.get("method", "flat_plate"))
         lower_delta = _displacement_thickness(manager, blade_lower["x"], blade_lower["y"], pressure["nu"],
-                                              length_scale, float(boundary_layer["viscosity"]), factor)
+                                              length_scale, float(boundary_layer["viscosity"]), factor, bl_method)
         upper_delta = _displacement_thickness(manager, blade_upper["x"], blade_upper["y"], suction["nu"],
-                                              length_scale, float(boundary_layer["viscosity"]), factor)
+                                              length_scale, float(boundary_layer["viscosity"]), factor, bl_method)
         blade_lower, blade_upper = (_offset_into_blade(blade_lower, blade_upper, lower_delta),
                                     _offset_into_blade(blade_upper, blade_lower, upper_delta))
         displacement = {"lower_max_m": float(lower_delta.max() * length_scale),
                         "upper_max_m": float(upper_delta.max() * length_scale),
                         "lower_m": (lower_delta * length_scale).tolist(), "upper_m": (upper_delta * length_scale).tolist()}
+
+    te_direction_rad = beta_outlet_rad
+    uncut_frame = {}
+    tail_cut = None if flare is None else flare.get("tail_cut")
+    if tail_cut is not None:
+        # 2026-11-29: the flare-aware blade ends in a long, almost unloaded sliver (CFD loading of x70u40 fa is zero
+        # from ~0.72 c_ax): an unloaded tail leaves w_t unchanged, like a vaneless gap, so it is cut at ``tail_cut``
+        # (fraction of the walls' axial extent) and closed there along the local mean wall direction. The spacing
+        # stays that of the uncut blade, so the leading edge, the inflow and the starting check are unchanged.
+        if translate is None:
+            translate = _close_blade_le_te(blade_lower, blade_upper, pitch * scale, beta_inlet_rad, beta_outlet_rad,
+                                           le_te_ratio=le_te_ratio, num_points=num_points)[2]["translate"]
+        uncut_x, uncut_y, _ = _close_blade_le_te(
+            blade_lower, blade_upper, pitch * scale, beta_inlet_rad, beta_outlet_rad, le_te_ratio=le_te_ratio,
+            num_points=num_points, le_wedge_half_angle=le_wedge_half_angle, le_round_tip=le_round_tip,
+            le_ellipse_ratio=le_ellipse_ratio, te_ellipse_ratio=te_ellipse_ratio, translate=translate)
+        # The mesh scales the blade by its axial chord: declare the UNCUT one, so the cut blade keeps the size of the
+        # flare-aware design and the channel (chord, flare window) stays that of the uncut blade, the flare then
+        # finishing behind the cut trailing edge (geometry.rotor_blade.build_rotor_design reads both keys)
+        i_le = int(np.argmin(uncut_x))
+        uncut_frame = {"axial_chord": float(np.ptp(uncut_x)),
+                       "leading_edge_point": [float(uncut_x[i_le]), float(uncut_y[i_le])]}
+        walls_x = np.concatenate([blade_lower["x"], blade_upper["x"]])
+        x_cut = float(walls_x.min() + float(tail_cut) * np.ptp(walls_x))
+        blade_lower, lower_angle = _cut_wall(blade_lower, x_cut)
+        blade_upper, upper_angle = _cut_wall(blade_upper, x_cut)
+        te_direction_rad = 0.5 * (lower_angle + upper_angle)
+        flare_diag = dict(flare_diag, tail_cut=float(tail_cut), te_direction_deg=float(np.degrees(te_direction_rad)),
+                          te_gap=float(np.hypot(blade_upper["x"][-1] - blade_lower["x"][-1],
+                                                blade_upper["y"][-1] + translate - blade_lower["y"][-1])))
 
     # Solid single-blade cross-section, LE/TE closed by circular-arc
     # fillets: lower wall (pressure) -> TE arc -> TE straight stub ->
@@ -849,7 +967,7 @@ def design_rotor_vortex_blade(
     # semicircle on that line as its diameter -- exactly-determined, no
     # circle-through-two-tangent-points overconstraint).
     blade_x, blade_y, le_te_diag = _close_blade_le_te(
-        blade_lower, blade_upper, pitch * scale, beta_inlet_rad, beta_outlet_rad,
+        blade_lower, blade_upper, pitch * scale, beta_inlet_rad, te_direction_rad,
         le_te_ratio=le_te_ratio, num_points=num_points, le_wedge_half_angle=le_wedge_half_angle,
         le_round_tip=le_round_tip, le_ellipse_ratio=le_ellipse_ratio, te_ellipse_ratio=te_ellipse_ratio,
         translate=translate,
@@ -862,6 +980,11 @@ def design_rotor_vortex_blade(
                                             le_ellipse_ratio=le_ellipse_ratio, te_ellipse_ratio=te_ellipse_ratio))
 
     spacing = pitch * scale + le_te_diag["translate"]
+    if flare is not None:  # The flared outlet turns further: the closed blade must still not cross itself
+        from shapely.geometry import LinearRing
+        if not LinearRing(np.column_stack([blade_x, blade_y])).is_simple:
+            raise ValueError("Flared vortex blade crosses itself (negative thickness where the passage turns): "
+                             "open the flare earlier or lower its ratio.")
     return {
         "pressure": pressure_packed,
         "suction": suction_packed,
@@ -891,4 +1014,6 @@ def design_rotor_vortex_blade(
         "method": "goldman_1968_tn_d4421",
         "num_points": int(num_points),
         "boundary_layer": displacement,
+        "flare": flare_diag,
+        **uncut_frame,
     }
