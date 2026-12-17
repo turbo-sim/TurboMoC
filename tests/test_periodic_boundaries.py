@@ -48,11 +48,23 @@ def test_curvilinear_periodic_monotonicity_tangency_and_clearance(small_design, 
         np.testing.assert_allclose(
             t_mid / np.linalg.norm(t_mid), t_ext / np.linalg.norm(t_ext), atol=1e-6
         )
-    # Zero curvature at trailing join (u = 1.0)
-    d1 = mid_sp(1.0, 1)
-    d2 = mid_sp(1.0, 2)
-    kappa_end = abs(d1[0] * d2[1] - d1[1] * d2[0]) / max(np.linalg.norm(d1) ** 3, 1e-18)
-    assert kappa_end < 1e-4
+    # Zero curvature at both inlet (u = 0.0) and trailing (u = 1.0) joins (G2)
+    for u_join in (0.0, 1.0):
+        d1 = mid_sp(u_join, 1)
+        d2 = mid_sp(u_join, 2)
+        kappa_join = abs(d1[0] * d2[1] - d1[1] * d2[0]) / max(np.linalg.norm(d1) ** 3, 1e-18)
+        assert kappa_join < 1e-4
+
+    # No inlet counter-steering beyond metal_angle_in
+    u_dense = np.linspace(0.0, 1.0, 120)
+    d1_all = mid_sp(u_dense, 1)
+    phi_deg = np.rad2deg(np.arctan(-d1_all[:, 0] / d1_all[:, 1]))
+    beta_in = float(design.blade["metal_angle_in"])
+    beta_out = float(design.blade["metal_angle_out"])
+    if beta_out > beta_in:
+        assert phi_deg.min() >= beta_in - 0.5
+    elif beta_out < beta_in:
+        assert phi_deg.max() <= beta_in + 0.5
     assert elapsed_ms < 2000.0
 
 
