@@ -45,7 +45,8 @@ def render_blading(results, passages):
     plotter.set_background("white")
     z_blades = np.concatenate([results.blade[row].points[:, 2] for row in ROWS])
     margin = 0.25 * (z_blades.max() - z_blades.min())
-    window = (-1, 1, -1, 1, z_blades.min() - margin, z_blades.max() + margin)
+    r_lim = max(1.0, float(np.max([np.abs(results.blade[row].points[:, :2]).max() for row in ROWS])) + 1.0)
+    window = (-r_lim, r_lim, -r_lim, r_lim, z_blades.min() - margin, z_blades.max() + margin)
     half = passages // 2
     for row in ROWS:
         hub = results.hub[row].clip_box(window, invert=False)
@@ -53,7 +54,8 @@ def render_blading(results, passages):
             angle = np.degrees(k * results.pitch[row])
             plotter.add_mesh(results.blade[row].rotate_z(angle, point=(0, 0, 0), inplace=False), color=SHADES[row],
                              smooth_shading=True, specular=0.3)
-            plotter.add_mesh(hub.rotate_z(angle, point=(0, 0, 0), inplace=False), color="#d9dee0")
+            if hub.n_points > 0:
+                plotter.add_mesh(hub.rotate_z(angle, point=(0, 0, 0), inplace=False), color="#d9dee0")
     theta = results.theta_ref
     e_r = np.array([np.cos(theta), np.sin(theta), 0.0])
     e_t = np.array([-np.sin(theta), np.cos(theta), 0.0])
@@ -282,7 +284,10 @@ def state_diagram(results, save):
     s_liquid = [CP.PropsSI("S", "T", T, "Q", 0, name) / 1e3 for T in T_dome]
     s_vapour = [CP.PropsSI("S", "T", T, "Q", 1, name) / 1e3 for T in T_dome]
     fluid = jxp.Fluid(name)
-    inlet = fluid.get_state(jxp.PQ_INPUTS, float(results.state["P0"]), float(results.state["Q0"]))
+    q0 = results.state.get("Q0")
+    inlet = (fluid.get_state(jxp.PQ_INPUTS, float(results.state["P0"]), float(q0))
+             if q0 is not None and q0 == q0
+             else fluid.get_state(jxp.PT_INPUTS, float(results.state["P0"]), float(results.state["T0"])))
     stations = {item["station"] + "|" + item["frame"]: item for item in
                 results.point["design"]["stator"]["stations"] + results.point["design"]["rotor"]["stations"]}
     points = [("0", "stator inlet, total", float(inlet.s), float(inlet.T)),
@@ -290,7 +295,9 @@ def state_diagram(results, save):
               ("2", "rotor exit", stations["Rotor exit (2)|relative"]["s"], stations["Rotor exit (2)|relative"]["T"])]
     rotor = results.rotor_design
     if rotor is not None:
-        relative = (fluid.get_state(jxp.PQ_INPUTS, rotor["P0_rel"], rotor["Q0_rel"]) if rotor["Q0_rel"] == rotor["Q0_rel"]
+        q0_rel = rotor.get("Q0_rel")
+        relative = (fluid.get_state(jxp.PQ_INPUTS, rotor["P0_rel"], q0_rel)
+                    if q0_rel is not None and q0_rel == q0_rel
                     else fluid.get_state(jxp.PT_INPUTS, rotor["P0_rel"], rotor["T0_rel"]))
         points.insert(2, ("1r", "rotor relative total", float(relative.s), float(relative.T)))
     fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.0), gridspec_kw={"width_ratios": [1, 1]}, constrained_layout=True)
@@ -308,9 +315,9 @@ def state_diagram(results, save):
         if zoom:
             s_values = [p[2] / 1e3 for p in points]
             T_values = [p[3] for p in points]
-            ax.set_xlim(min(s_values) - 0.08, min(s_values) + 0.45)
+            ax.set_xlim(min(s_values) - 0.08, max(min(s_values) + 0.45, max(s_values) + 0.08))
             ax.set_ylim(min(T_values) - 8, max(T_values) + 8)
-            ax.set_title("(b) Stage states near the saturated-liquid line", loc="left")
+            ax.set_title("(b) Stage states (zoom)", loc="left")
         else:
             ax.set_title("(a) Saturation dome and the stage isentrope", loc="left")
     return save(fig, "state_diagram")

@@ -1024,7 +1024,17 @@ def parametrize_stator(wall_x, wall_y, parametrization="full", control_point_off
     # The minimum-thickness correction is part of the baseline: the control-point editor shows it, and the
     # user's own edits are displacements relative to it.
     if min_thickness_ratio:
-        blade = enforce_min_thickness(blade, min_thickness_ratio)
+        # A 3D hub/tip (or displaced) wall may not reach the midspan ratio: use the largest reachable one (step 0.1)
+        ratio = float(min_thickness_ratio)
+        while True:
+            try:
+                blade = enforce_min_thickness(blade, ratio)
+                break
+            except ValueError:
+                if ratio <= 1.0:
+                    raise
+                ratio = round(ratio - 0.1, 3)
+        blade["min_thickness_ratio_applied"] = ratio
     if control_point_displacements:
         blade = apply_control_point_displacements(blade, control_point_displacements)
     elif control_point_offsets:

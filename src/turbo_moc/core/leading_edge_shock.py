@@ -159,6 +159,7 @@ def bow_shock(rotor, mach=None, beta_inlet=None, branch_length=None, count=400):
     if all(a is not None for a in attached):
         # Sharp edge with both flanks below the sonic deflection: straight oblique shocks from the tip.
         standoff, x0 = 0.0, None
+        sonic_shock = []
         length = branch_length or 3.0 * pitch
         branches = [stagnation + np.outer(np.linspace(0, length, count),
                                           np.cos(a) * flow + sign * np.sin(a) * normal)
@@ -184,6 +185,7 @@ def bow_shock(rotor, mach=None, beta_inlet=None, branch_length=None, count=400):
         eta = np.sqrt(np.maximum(x * x - x0 * x0, 0.0)) / B
         vertex = stagnation - standoff * flow
         branches = [vertex + np.outer(x - x0, flow) + sign * np.outer(eta, normal) for sign in (1, -1)]
+        sonic_shock = [vertex + (x_s - x0) * flow + sign * y_s * normal for sign in (1, -1)]  # Ends of the sonic lines
         kind = "detached"
 
     surfaces = {"suction": np.column_stack([rotor["blade_upper"]["x"], rotor["blade_upper"]["y"]]),
@@ -213,4 +215,6 @@ def bow_shock(rotor, mach=None, beta_inlet=None, branch_length=None, count=400):
     return {"kind": kind, "mach": mach, "beta_inlet": float(np.degrees(beta)),
             "sonic_deflection_deg": float(np.degrees(sonic_deflection)),
             "flank_deflection_deg": [float(np.degrees(d)) for d in flank],
-            "standoff_over_pitch": float(standoff / pitch), "branches": branches, "impact": impact}
+            "standoff_over_pitch": float(standoff / pitch), "branches": branches, "impact": impact,
+            "stagnation": stagnation, "sonic_body": [side[0] if side else None for side in sides],
+            "sonic_shock": sonic_shock}

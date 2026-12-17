@@ -54,5 +54,6 @@ examples/droplet_impingment/run_2D_rotor/
 /fluent-*.trn
 /cleanup-fluent-*.bat
 /cleanup-fluent-*.sh
+examples/apps/output_*/
 /examples/modifie_blade_control_points/generated_blades/
 /examples/fluent_2D_geometry_perturbations/cases/report_generator/*.html

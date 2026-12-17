@@ -89,7 +89,7 @@ def main(config_file):
     solver = pyfluent.launch_fluent(product_version=options["product_version"], mode="solver", dimension=3,
                                     precision="double", processor_count=options["processor_count"],
                                     ui_mode=options["ui_mode"], start_timeout=options["start_timeout"],
-                                    cwd=str(fluent_dir), cleanup_on_exit=False)
+                                    cwd=str(fluent_dir), cleanup_on_exit=False, start_watchdog=False)
     print("4/5 Configure materials, rotating rotor zone, mixing plane, periodicity and boundaries")
     if options.get("rotor_only", False):  # Rotor alone with the design relative inflow (Smith-chart screening)
         inflow = case.design_relative_inflow(output_dir, point)
