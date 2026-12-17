@@ -6,8 +6,8 @@ from pathlib import Path
 from turbo_moc.fluent.workflow_2d_cp_perturbation import main
 
 EXAMPLE_DIR = Path(__file__).resolve().parent
-BASELINE_FILE = EXAMPLE_DIR / "cases" / "case_asymmetric_yt_1_TE_05_pitch_135_45" / "base_line_asymmetric.yaml"
-CASE_FILE = EXAMPLE_DIR / "cases" / "case_asymmetric_yt_1_TE_05_pitch_135_45" / "case_1.yaml"
+BASELINE_FILE = EXAMPLE_DIR / "cases" / "case_symmetric_TE_05_pitch_135_43" / "base_line_symmetric.yaml"
+CASE_FILE = EXAMPLE_DIR / "cases" / "case_symmetric_TE_05_pitch_135_43" / "case_1.yaml"
 
 
 def cli() -> None:

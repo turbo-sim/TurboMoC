@@ -71,7 +71,7 @@ rows:
         - 0.0274820296568903
       control_point_offsets: {}
     flow_domain:
-      domain_shift_mode: auto
+      periodic_method: curvature
       domain_shift_value: 0
       number_of_points: 120
       inlet:
