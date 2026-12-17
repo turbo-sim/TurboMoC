@@ -12,6 +12,7 @@ rows:
   role: stator
   geometry:
     method_of_characteristics:
+      backend: REFPROP
       inlet_property_pair: PQ_INPUTS
       inlet_property_1: 884500
       inlet_property_2: 0.056
