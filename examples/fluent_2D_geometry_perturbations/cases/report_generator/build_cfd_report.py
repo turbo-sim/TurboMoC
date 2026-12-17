@@ -4,7 +4,9 @@
 
 Writes cfd_report.html alongside this script. three.js is embedded in the file,
 so the report opens offline. Each case gets an interactive three.js flow view
-that draws several adjacent blade passages from one solution.
+that draws several adjacent blade passages from one solution. The view can show
+pressure, Mach, velocity magnitude, density or a schlieren image (log10 of the
+density gradient magnitude), with optional mesh edges and streamlines.
 """
 import base64
 import html
@@ -17,6 +19,7 @@ from pathlib import Path
 
 import matplotlib
 import numpy as np
+import pyvista as pv
 import yaml
 
 HERE = Path(__file__).resolve().parent
@@ -57,13 +60,84 @@ def ensure_three():
     return THREE_FILE.read_text(encoding="utf-8")
 
 
+STREAM_SEEDS = 80
+
+# key, label, source array (from countour_post_processing.load), log-scale before encoding
+FIELD_SPECS = [
+    ("pressure", "Pressure [Pa]", "pressure", False),
+    ("mach", "Mach [-]", "mach", False),
+    ("velocity", "Velocity magnitude [m/s]", "velocity", False),
+    ("density", "Density [kg/m3]", "density", False),
+    ("schlieren", "Schlieren: log10 |grad rho| [-]", "density_gradient", True),
+]
+
+
+def scalar_values(values, log_scale):
+    values = np.asarray(values, dtype=float)
+    return np.log10(np.maximum(values, 1e-12)) if log_scale else values
+
+
+def encode(values, lo, hi):
+    span = max(hi - lo, 1e-12)
+    return np.clip(np.round((np.asarray(values, dtype=float) - lo) / span * 255.0), 0, 255).astype(np.uint8)
+
+
 def field_entry(values, label):
     values = np.asarray(values, dtype=float)
     lo, hi = np.percentile(values, [1.0, 99.0])
     if hi <= lo:
         hi = lo + 1e-12
-    idx = np.clip(np.round((values - lo) / (hi - lo) * 255.0), 0, 255).astype(np.uint8)
-    return {"label": label, "min": float(lo), "max": float(hi), "idx": b64(idx)}
+    return {"label": label, "min": float(lo), "max": float(hi), "idx": b64(encode(values, lo, hi))}
+
+
+def mesh_edges(mesh):
+    """Unique edges of the original cell polygons (not triangulation diagonals), as point index pairs."""
+    connectivity = np.asarray(mesh.cell_connectivity)
+    offsets = np.asarray(mesh.cell_offsets)
+    pairs = set()
+    for i in range(mesh.n_cells):
+        ids = connectivity[offsets[i]:offsets[i + 1]]
+        for a, b in zip(ids, np.roll(ids, -1)):
+            pairs.add((min(int(a), int(b)), max(int(a), int(b))))
+    return np.asarray(sorted(pairs), dtype=np.uint32).reshape(-1, 2)
+
+
+def stream_data(mesh, fields):
+    """Streamlines seeded from fluid points in the upstream quarter of the domain (x near x_min)."""
+    if "x_velocity" not in mesh.array_names or "y_velocity" not in mesh.array_names:
+        return None
+    point_mesh = mesh.cell_data_to_point_data()
+    u = np.asarray(point_mesh.point_data["x_velocity"], dtype=float)
+    v = np.asarray(point_mesh.point_data["y_velocity"], dtype=float)
+    point_mesh["flow_vector"] = np.column_stack([u, v, np.zeros_like(u)])
+    xmin, xmax = mesh.bounds[0], mesh.bounds[1]
+    xyz = np.asarray(point_mesh.points, dtype=float)
+    upstream = np.flatnonzero(xyz[:, 0] < xmin + 0.25 * (xmax - xmin))
+    picked = np.random.default_rng(0).choice(upstream, size=min(STREAM_SEEDS, upstream.size), replace=False)
+    stream = point_mesh.streamlines_from_source(
+        pv.PolyData(xyz[picked]), vectors="flow_vector", integration_direction="both",
+        initial_step_length=0.004, step_unit="l", max_length=2.0, terminal_speed=1e-9,
+    )
+    if stream.n_lines == 0:
+        return None
+    raw = np.asarray(stream.lines)
+    pairs = []
+    i = 0
+    while i < raw.size:
+        n = int(raw[i])
+        ids = raw[i + 1:i + 1 + n]
+        pairs.extend(zip(ids[:-1], ids[1:]))
+        i += n + 1
+    stream_fields = {}
+    for key, _label, source, log_scale in FIELD_SPECS:
+        if key in fields and source in stream.point_data.keys():
+            values = scalar_values(stream.point_data[source], log_scale)
+            stream_fields[key] = b64(encode(values, fields[key]["min"], fields[key]["max"]))
+    return {
+        "points": b64(np.asarray(stream.points[:, :2], dtype=np.float32)),
+        "segments": b64(np.asarray(pairs, dtype=np.uint32).reshape(-1, 2)),
+        "fields": stream_fields,
+    }
 
 
 def triangulate(mesh):
@@ -156,22 +230,25 @@ def row_settings(case_dir):
 
 
 def build_case_data(case_dir):
-    """Flow-view payload for one case (mesh, fields and blade walls)."""
+    """Flow-view payload for one case (mesh, fields, edges, streamlines and blade walls)."""
     cas = case_dir / "output" / "fluent" / "fluid_domain.cas.h5"
     mesh = cpp.load(cas)
     has_fields = "pressure" in mesh.array_names
+    if has_fields and (case_dir / "output" / "verification.json").is_file():
+        mesh = cpp.add_mach_field(mesh, case_dir)
     fields = {}
     if has_fields:
-        fields["pressure"] = field_entry(mesh.cell_data["pressure"], "Pressure [Pa]")
-        if (case_dir / "output" / "verification.json").is_file():
-            mesh = cpp.add_mach_field(mesh, case_dir)
-            fields["mach"] = field_entry(mesh.cell_data["mach"], "Mach [-]")
+        for key, label, source, log_scale in FIELD_SPECS:
+            if source in mesh.array_names:
+                fields[key] = field_entry(scalar_values(mesh.cell_data[source], log_scale), label)
     points = np.asarray(mesh.points[:, :2], dtype=np.float32)
     tris, tri_cell = triangulate(mesh)
     blades = blade_loops(mesh)
+    edges = mesh_edges(mesh)
+    streams = stream_data(mesh, fields) if has_fields else None
     pitch = -float(cpp.periodic_translation_m(case_dir)[0])
     xmin, xmax, ymin, ymax = mesh.bounds[:4]
-    colormap = matplotlib.colormaps["viridis"].resampled(256)
+    colormap = matplotlib.colormaps["turbo"].resampled(256)
     lut = (colormap(np.linspace(0.0, 1.0, 256))[:, :3] * 255.0).round().astype(np.uint8)
     return {
         "has_fields": has_fields,
@@ -180,7 +257,9 @@ def build_case_data(case_dir):
         "points": b64(points),
         "tris": b64(tris),
         "tri_cell": b64(tri_cell),
+        "edges": b64(edges),
         "fields": fields,
+        "streams": streams,
         "blades": [b64(loop.astype(np.float32)) for loop in blades],
         "lut": b64(lut),
     }
@@ -330,14 +409,16 @@ def notes_for(info):
 
 
 def flow_view(index, data):
-    options = []
+    options = [f'<option value="{key}">{html.escape(field["label"])}</option>' for key, field in data["fields"].items()]
+    options.append('<option value="none">No field (mesh only)</option>')
+    has_streams = data["streams"] is not None
+    stream_attrs = "" if has_streams else ' disabled title="No velocity data for this case"'
     if data["has_fields"]:
-        for key, field in data["fields"].items():
-            options.append(f'<option value="{key}">{html.escape(field["label"])}</option>')
+        hint = ("Drag to pan, scroll to zoom, hover for values. Tick Mesh edges to overlay the grid, or Streamlines "
+                "to trace the flow; streamlines switch between black and white to contrast with the colormap. "
+                "The copies are periodic passages of the same solution.")
     else:
-        options.append('<option value="none">Geometry only</option>')
-    hint = ("Drag to pan, scroll to zoom, hover for values. The copies are periodic passages of the same solution."
-            if data["has_fields"] else "No solution data for this case; mesh and blade shown without a field.")
+        hint = "No solution data for this case; showing the mesh and blade only."
     return f"""
 <div class="viewer" data-index="{index}">
   <div class="controls">
@@ -345,6 +426,8 @@ def flow_view(index, data):
     <label>Passages <select class="passages">
       <option value="1">1</option><option value="3">3</option><option value="5" selected>5</option><option value="7">7</option>
     </select></label>
+    <label><input type="checkbox" class="edges"> Mesh edges</label>
+    <label><input type="checkbox" class="streams"{stream_attrs}> Streamlines</label>
     <button class="reset" type="button">Reset view</button>
     <span class="readout"></span>
   </div>
@@ -462,6 +545,8 @@ function createViewer(root, c) {
   const readout = root.querySelector('.readout');
   const fieldSelect = root.querySelector('.field');
   const passageSelect = root.querySelector('.passages');
+  const edgeToggle = root.querySelector('.edges');
+  const streamToggle = root.querySelector('.streams');
   const pts = new Float32Array(b64ToBuf(c.points));
   const tris = new Uint32Array(b64ToBuf(c.tris));
   const triCell = new Uint32Array(b64ToBuf(c.tri_cell));
@@ -479,6 +564,61 @@ function createViewer(root, c) {
   const colors = new Float32Array(nTri * 9).fill(0.85);
   flowGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   const flowMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+
+  const edgeSegments = new Uint32Array(b64ToBuf(c.edges));
+  const edgePos = new Float32Array(edgeSegments.length * 3);
+  for (let k = 0; k < edgeSegments.length; k++) {
+    const id = edgeSegments[k];
+    edgePos[3 * k] = pts[2 * id];
+    edgePos[3 * k + 1] = pts[2 * id + 1];
+    edgePos[3 * k + 2] = 0.001;
+  }
+  const edgeGeometry = new THREE.BufferGeometry();
+  edgeGeometry.setAttribute('position', new THREE.BufferAttribute(edgePos, 3));
+  const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x1d2630, transparent: true, opacity: 0.2, depthTest: false });
+
+  const streams = c.streams;
+  let streamGeometry = null, streamMaterial = null, streamVertexPoint = null;
+  if (streams) {
+    const streamPts = new Float32Array(b64ToBuf(streams.points));
+    streamVertexPoint = new Uint32Array(b64ToBuf(streams.segments));
+    const streamPos = new Float32Array(streamVertexPoint.length * 3);
+    for (let k = 0; k < streamVertexPoint.length; k++) {
+      const id = streamVertexPoint[k];
+      streamPos[3 * k] = streamPts[2 * id];
+      streamPos[3 * k + 1] = streamPts[2 * id + 1];
+      streamPos[3 * k + 2] = 0.002;
+    }
+    streamGeometry = new THREE.BufferGeometry();
+    streamGeometry.setAttribute('position', new THREE.BufferAttribute(streamPos, 3));
+    streamGeometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(streamPos.length), 3));
+    streamMaterial = new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false });
+  }
+  let currentStreamIdx = null;
+  function updateStreamColors() {
+    if (!streamGeometry) return;
+    const col = streamGeometry.attributes.color.array;
+    for (let k = 0; k < streamVertexPoint.length; k++) {
+      let value = 0;
+      if (currentStreamIdx) {
+        const [r, g, b] = lutColor(currentStreamIdx[streamVertexPoint[k]]);
+        value = (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.5 ? 0 : 1;
+      }
+      col[3 * k] = value; col[3 * k + 1] = value; col[3 * k + 2] = value;
+    }
+    streamGeometry.attributes.color.needsUpdate = true;
+  }
+  function applyVisibility() {
+    const meshOnly = currentField === null;
+    const showEdges = meshOnly || edgeToggle.checked;
+    const showStreams = !!streamGeometry && streamToggle.checked;
+    edgeMaterial.opacity = meshOnly ? 0.85 : 0.2;
+    world.traverse((o) => {
+      if (o.userData.layer === 'edges') o.visible = showEdges;
+      if (o.userData.layer === 'streams') o.visible = showStreams;
+    });
+    requestRender();
+  }
 
   const bladeShapes = [];
   const bladeOutlines = [];
@@ -554,8 +694,19 @@ function createViewer(root, c) {
         group.add(new THREE.Mesh(geom, bladeMaterial));
         group.add(new THREE.LineLoop(bladeOutlines[i], outlineMaterial));
       });
+      const edges = new THREE.LineSegments(edgeGeometry, edgeMaterial);
+      edges.userData.layer = 'edges';
+      edges.renderOrder = 2;
+      group.add(edges);
+      if (streamGeometry) {
+        const lines = new THREE.LineSegments(streamGeometry, streamMaterial);
+        lines.userData.layer = 'streams';
+        lines.renderOrder = 3;
+        group.add(lines);
+      }
       world.add(group);
     });
+    applyVisibility();
   }
   function drawLegend() {
     const w = legend.clientWidth, h = legend.clientHeight;
@@ -579,13 +730,14 @@ function createViewer(root, c) {
   }
   function setField(name) {
     if (name === 'none' || !c.fields[name]) {
-      currentField = null; currentIdx = null;
+      currentField = null; currentIdx = null; currentStreamIdx = null;
       colors.fill(0.85);
     } else {
       const field = c.fields[name];
       currentField = name; currentLabel = field.label;
       currentMin = field.min; currentMax = field.max;
       currentIdx = new Uint8Array(b64ToBuf(field.idx));
+      currentStreamIdx = streams && streams.fields[name] ? new Uint8Array(b64ToBuf(streams.fields[name])) : null;
       for (let t = 0; t < nTri; t++) {
         const [r, g, b] = lutColor(currentIdx[triCell[t]]);
         for (let k = 0; k < 3; k++) {
@@ -595,6 +747,8 @@ function createViewer(root, c) {
       }
     }
     flowGeometry.attributes.color.needsUpdate = true;
+    updateStreamColors();
+    applyVisibility();
     drawLegend();
     requestRender();
   }
@@ -657,6 +811,8 @@ function createViewer(root, c) {
   }, { passive: false });
 
   fieldSelect.addEventListener('change', () => setField(fieldSelect.value));
+  edgeToggle.addEventListener('change', applyVisibility);
+  streamToggle.addEventListener('change', applyVisibility);
   passageSelect.addEventListener('change', () => { buildPassages(parseInt(passageSelect.value, 10)); fitView(); });
   root.querySelector('.reset').addEventListener('click', fitView);
   new ResizeObserver(() => resize()).observe(canvas.parentElement);

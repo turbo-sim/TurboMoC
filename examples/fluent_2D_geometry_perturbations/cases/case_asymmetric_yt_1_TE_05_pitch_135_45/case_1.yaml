@@ -32,8 +32,8 @@ rows:
       type: axial
       hub_radius: 369.613
       blade_height: 56.245
-      hub_chord: 48.26
-      tip_chord: 48.26
+      hub_chord: 53.05
+      tip_chord: 53.05
       num_blades: 18
     blade_geometry:
       parametrization: semi
@@ -45,30 +45,25 @@ rows:
       num_baseline_points: 500
       num_curve_points: 500
       min_thickness_ratio: 0
-      control_point_offsets: {}
       control_point_displacements:
-        '17':
-        - 0.02054499953719491
-        - -0.022266478544021067
-        '18':
-        - 0.01284062471074685
-        - -0.04367655406711829
-        '19':
-        - -0.008089593170622864
-        - -0.06821555004197903
         '20':
-        - -0.03174111647486101
-        - -0.07261166654292057
+        - -0.027970126512866088
+        - -0.06797866467239777
         '21':
         - -0.0357898049702231
         - -0.06713421272012524
         '22':
         - -0.040252183683760594
         - -0.04918634920364337
+        '24':
+        - -0.0026518338220643213
+        - -0.005836497215903217
+      control_point_offsets: {}
     flow_domain:
       domain_shift_mode: auto
       domain_shift_value: 0
       number_of_points: 120
+      reference_line: construction
       inlet:
         extension_type: bspline
         extension_length: 1.5
@@ -186,14 +181,15 @@ fluent:
   density_relaxation: 0.5
   turbulence_relaxation: 0.3
   solution_strategy:
+      - { iterations: 50, time_scale_factor: 0.1, order: first } # 150
       - { iterations: 150, time_scale_factor: 0.15, order: second } # 150
 #      - { iterations: 50, time_scale_factor: 0.15, order: second } #200
       - { iterations: 100, time_scale_factor: 0.2, order: second }
       - { iterations: 300, time_scale_factor: 0.4, order: second }
       - { iterations: 300, time_scale_factor: 0.6, order: second }
       - { iterations: 200, time_scale_factor: 0.8, order: second }
-      - { iterations: 180, time_scale_factor: 1.0, order: second }
-#      - { iterations: 70, time_scale_factor: 0.4, order: second }
+      - { iterations: 100, time_scale_factor: 1.0, order: second }
+      - { iterations: 80, time_scale_factor: 0.4, order: second }
   high_order_relaxation_factor: 0.3
   residual_equations:
     continuity: 0.0001

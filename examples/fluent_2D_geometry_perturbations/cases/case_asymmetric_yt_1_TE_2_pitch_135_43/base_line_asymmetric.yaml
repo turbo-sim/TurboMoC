@@ -31,8 +31,8 @@ rows:
       type: axial
       hub_radius: 369.613
       blade_height: 56.245
-      hub_chord: 47.365
-      tip_chord: 47.365
+      hub_chord: 52.3
+      tip_chord: 52.3
       num_blades: 18
     blade_geometry:
       parametrization: semi
@@ -45,18 +45,9 @@ rows:
       num_curve_points: 500
       min_thickness_ratio: 0
       control_point_displacements:
-        '17':
-        - 0.02054499953719491
-        - -0.022266478544021067
-        '18':
-        - 0.01284062471074685
-        - -0.04367655406711829
-        '19':
-        - -0.008089593170622864
-        - -0.06821555004197903
         '20':
-        - -0.03174111647486101
-        - -0.07261166654292057
+        - -0.027970126512866088
+        - -0.06797866467239777
         '21':
         - -0.0357898049702231
         - -0.06713421272012524
@@ -68,6 +59,7 @@ rows:
       domain_shift_mode: auto
       domain_shift_value: 0
       number_of_points: 120
+      reference_line: construction
       inlet:
         extension_type: bspline
         extension_length: 1.5
