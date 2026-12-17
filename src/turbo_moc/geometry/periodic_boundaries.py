@@ -122,7 +122,7 @@ def _stage1_medial_spline(
     y_inlet: float,
     y_outlet: float,
     *,
-    lead_fraction: float = 0.30,
+    lead_fraction: float = 0.50,
     max_inlet_lead_mm: float | None = None,
     inlet_extension_type: str = "bspline",
     n_interior_knots: int = 12,
@@ -132,7 +132,7 @@ def _stage1_medial_spline(
     tree0: cKDTree,
     tree1: cKDTree,
 ) -> dict:
-    """Shared Stage-1 clamped cubic B-spline fit with exact endpoint slopes and zero outlet curvature."""
+    """Shared Stage-1 clamped cubic B-spline fit with exact endpoint slopes and G2 zero endpoint curvature."""
     y_max, y_min = float(contour0[:, 1].max()), float(contour0[:, 1].min())
     chord = y_max - y_min
 
@@ -140,20 +140,24 @@ def _stage1_medial_spline(
     if inlet_extension_type == "bspline" and abs(float(blade["metal_angle_in"])) > 5.0 and avail_in < 0.5 * chord:
         lead_in = 0.0
     else:
-        lead_in = min(lead_fraction * chord, 0.40 * avail_in)
+        lead_in = min(lead_fraction * chord, 0.55 * avail_in)
         if max_inlet_lead_mm is not None:
             lead_in = min(lead_in, max(0.0, float(max_inlet_lead_mm)))
     y_top = y_max + lead_in
     y_bot = y_min
     span_y = y_top - y_bot
 
-    slope_in = -np.tan(np.deg2rad(blade["metal_angle_in"]))
-    slope_out = -np.tan(np.deg2rad(blade["metal_angle_out"]))
+    beta_in = float(np.deg2rad(blade["metal_angle_in"]))
+    beta_out = float(np.deg2rad(blade["metal_angle_out"]))
+    slope_in = -np.tan(beta_in)
+    slope_out = -np.tan(beta_out)
 
     k = 3
     interior = np.linspace(0.0, 1.0, n_interior_knots + 2)[1:-1]
     knots = np.concatenate(([0.0] * (k + 1), interior, [1.0] * (k + 1)))
     n_ctrl = len(knots) - k - 1
+    if n_ctrl < 6:
+        raise ValueError("n_interior_knots must be at least 2 to satisfy G2 endpoint constraints.")
     greville = np.array([np.mean(knots[i + 1 : i + k + 1]) for i in range(n_ctrl)])
     cy = y_top - span_y * greville
     u_eval = np.linspace(0.0, 1.0, n_eval)
@@ -171,23 +175,25 @@ def _stage1_medial_spline(
     w_ray = t_blend * t_blend * (3.0 - 2.0 * t_blend)
     x_target = (1.0 - w_ray) * x_med + w_ray * x_ray
 
-    # Clamped KKT fit: exact inlet/outlet tangents + zero outlet curvature (G2 into outlet)
+    # Clamped KKT fit: exact inlet/outlet tangents + zero curvature at both joins (G2)
     h_start = (knots[k + 1] - knots[1]) / k
     h_end = (knots[-2] - knots[-k - 2]) / k
     dc_start = slope_in * (-span_y) * h_start
     dc_end = slope_out * (-span_y) * h_end
+    d2_start_row = B2[0]
     d2_end_row = B2[-1]
 
-    A_eq = np.zeros((3, n_ctrl), dtype=float)
+    A_eq = np.zeros((4, n_ctrl), dtype=float)
     A_eq[0, 0], A_eq[0, 1] = -1.0, 1.0
-    A_eq[1, -2], A_eq[1, -1] = -1.0, 1.0
-    A_eq[2] = d2_end_row
-    b_eq = np.array([dc_start, dc_end, 0.0], dtype=float)
+    A_eq[1] = d2_start_row
+    A_eq[2, -2], A_eq[2, -1] = -1.0, 1.0
+    A_eq[3] = d2_end_row
+    b_eq = np.array([dc_start, 0.0, dc_end, 0.0], dtype=float)
 
     R = (B2.T @ B2) / n_eval / (span_y ** 2)
     H = (B.T @ B) / n_eval + smoothing_weight * R
     g = (B.T @ x_target) / n_eval
-    kkt = np.block([[H, A_eq.T], [A_eq, np.zeros((3, 3))]])
+    kkt = np.block([[H, A_eq.T], [A_eq, np.zeros((4, 4))]])
     cx0 = np.linalg.solve(kkt, np.concatenate([g, b_eq]))[:n_ctrl]
 
     return {
@@ -203,6 +209,7 @@ def _stage1_medial_spline(
         "B2": B2,
         "dc_start": dc_start,
         "dc_end": dc_end,
+        "d2_start_row": d2_start_row,
         "d2_end_row": d2_end_row,
         "y_top": y_top,
         "y_bot": y_bot,
@@ -210,25 +217,94 @@ def _stage1_medial_spline(
         "y_inlet": y_inlet,
         "y_outlet": y_outlet,
         "chord": chord,
+        "beta_in": beta_in,
+        "beta_out": beta_out,
         "slope_in": slope_in,
         "slope_out": slope_out,
     }
 
 
 def _reparam_matrix(st: dict) -> tuple[list[int], np.ndarray, np.ndarray]:
-    """Build linear map ``cx = M @ z + cx_offset`` enforcing exact slopes and ``c''(1) = 0``."""
+    """Build linear map ``cx = M @ z + cx_offset`` enforcing exact slopes and ``c''(0) = c''(1) = 0``."""
     n_ctrl = st["n_ctrl"]
-    free_idx = [0, *range(2, n_ctrl - 3), n_ctrl - 1]
+    free_idx = [0, *range(3, n_ctrl - 3), n_ctrl - 1]
+    d2_start = st["d2_start_row"][:3]
     d2_end = st["d2_end_row"][n_ctrl - 3 :]
     M = np.zeros((n_ctrl, len(free_idx)), dtype=float)
     cx_offset = np.zeros(n_ctrl, dtype=float)
     for col, idx in enumerate(free_idx):
         M[idx, col] = 1.0
     M[1, 0], cx_offset[1] = 1.0, st["dc_start"]
+    M[2, 0] = -(d2_start[0] + d2_start[1]) / d2_start[2]
+    cx_offset[2] = -(d2_start[1] * st["dc_start"]) / d2_start[2]
     M[-2, -1], cx_offset[-2] = 1.0, -st["dc_end"]
     M[-3, -1] = -(d2_end[1] + d2_end[2]) / d2_end[0]
     cx_offset[-3] = (d2_end[1] * st["dc_end"]) / d2_end[0]
     return free_idx, M, cx_offset
+
+
+def _make_smoothness_term(
+    st: dict,
+    B1M: np.ndarray,
+    x1_offset: np.ndarray,
+    B2M: np.ndarray,
+    x2_offset: np.ndarray,
+    ref_len: float,
+    *,
+    bending_weight: float = 0.02,
+    turn_in_weight: float = 25.0,
+    turn_out_weight: float = 8.0,
+    monotone_weight: float = 0.15,
+):
+    """Return ``val_and_grad(z)`` combining bending energy, angle-envelope, and monotone-turning regularization."""
+    span_y = st["span_y"]
+    chord = st["chord"]
+    n_eval = len(st["y_eval"])
+    beta_in, beta_out = st["beta_in"], st["beta_out"]
+    phi_lo, phi_hi = min(beta_in, beta_out), max(beta_in, beta_out)
+    pos_turn = beta_out >= beta_in
+    sign_turn = 1.0 if pos_turn else -1.0
+    has_turn = abs(beta_out - beta_in) > np.deg2rad(5.0)
+
+    sc_b = bending_weight * ref_len * (chord * chord) / n_eval
+    sc_in = turn_in_weight * ref_len / n_eval
+    sc_out = turn_out_weight * ref_len / n_eval
+    sc_m = monotone_weight * ref_len * (chord * chord) / n_eval
+
+    def reg_val_and_grad(z: np.ndarray) -> tuple[float, np.ndarray]:
+        dx_dy = (B1M @ z + x1_offset) / (-span_y)
+        d2x_dy2 = (B2M @ z + x2_offset) / (span_y ** 2)
+        inv_d = 1.0 / (1.0 + dx_dy * dx_dy)
+        inv_d52 = inv_d ** 2.5
+
+        val = sc_b * float(np.sum((d2x_dy2 * d2x_dy2) * inv_d52))
+        df1 = sc_b * (-5.0 * (d2x_dy2 * d2x_dy2) * dx_dy * inv_d52 * inv_d)
+        df2 = sc_b * (2.0 * d2x_dy2 * inv_d52)
+
+        # Penalize counter-steering past beta_in and excessive over-turning past beta_out
+        phi = np.arctan(-dx_dy)
+        if pos_turn:
+            ex_in = np.maximum(0.0, phi_lo - phi)
+            ex_out = np.maximum(0.0, phi - phi_hi)
+            val += sc_in * float(np.sum(ex_in * ex_in)) + sc_out * float(np.sum(ex_out * ex_out))
+            df1 += (2.0 * sc_in * ex_in - 2.0 * sc_out * ex_out) * inv_d
+        else:
+            ex_in = np.maximum(0.0, phi - phi_hi)
+            ex_out = np.maximum(0.0, phi_lo - phi)
+            val += sc_in * float(np.sum(ex_in * ex_in)) + sc_out * float(np.sum(ex_out * ex_out))
+            df1 += (-2.0 * sc_in * ex_in + 2.0 * sc_out * ex_out) * inv_d
+
+        # Penalize reverse bending (S-ripples) more strongly than monotonic turning with the blade
+        if has_turn and monotone_weight > 0.0:
+            rev = np.maximum(0.0, -sign_turn * d2x_dy2)
+            val += sc_m * float(np.sum((rev * rev) * inv_d52))
+            df1 += sc_m * (-5.0 * (rev * rev) * dx_dy * inv_d52 * inv_d)
+            df2 += sc_m * (-2.0 * sign_turn * rev * inv_d52)
+
+        grad_z = (B1M.T @ (df1 / (-span_y))) + (B2M.T @ (df2 / (span_y ** 2)))
+        return val, grad_z
+
+    return reg_val_and_grad
 
 
 def _optimize_corridor_2d(
@@ -236,9 +312,9 @@ def _optimize_corridor_2d(
     c0_sub: np.ndarray,
     pitch: float,
     *,
-    bending_weight: float = 0.015,
-    maxiter_pass1: int = 12,
-    maxiter_pass2: int = 10,
+    bending_weight: float = 0.02,
+    maxiter_pass1: int = 15,
+    maxiter_pass2: int = 15,
 ) -> BSpline:
     """Stage-2 analytical-gradient 2D curvature-optimized corridor polish."""
     knots, k, n_ctrl = st["knots"], st["k"], st["n_ctrl"]
@@ -286,6 +362,7 @@ def _optimize_corridor_2d(
 
     n_eval, n_all, n_c = len(y_eval), len(y_all), len(c0_sub)
     rows, cols = np.arange(n_all), np.arange(n_c)
+    reg_vg = _make_smoothness_term(st, B1M, x1_offset, B2M, x2_offset, half_gap, bending_weight=bending_weight)
 
     def make_vg(tau_val: float):
         def val_and_grad(z: np.ndarray) -> tuple[float, np.ndarray]:
@@ -324,17 +401,8 @@ def _optimize_corridor_2d(
             np.add.at(grad_x, j1, w[2 * n_all + n_c :] * dd1r_dx)
             grad_z = -(BM_all.T @ grad_x)
 
-            dx_dy = (B1M @ z + x1_offset) / (-span_y)
-            d2x_dy2 = (B2M @ z + x2_offset) / (span_y ** 2)
-            inv_d = 1.0 / (1.0 + dx_dy * dx_dy)
-            inv_d52 = inv_d ** 2.5
-            sc = bending_weight * half_gap * (chord * chord) / n_eval
-
-            bend = sc * float(np.sum((d2x_dy2 * d2x_dy2) * inv_d52))
-            df1 = sc * (-5.0 * (d2x_dy2 * d2x_dy2) * dx_dy * inv_d52 * inv_d)
-            df2 = sc * (2.0 * d2x_dy2 * inv_d52)
-            grad_z += (B1M.T @ (df1 / (-span_y))) + (B2M.T @ (df2 / (span_y ** 2)))
-            return float(-smin + bend), grad_z
+            reg_val, reg_grad = reg_vg(z)
+            return float(-smin + reg_val), grad_z + reg_grad
 
         return val_and_grad
 
@@ -363,7 +431,7 @@ def _optimize_corridor_3d(
     pitch: float,
     scales: tuple[float, ...],
     *,
-    bending_weight: float = 0.005,
+    bending_weight: float = 0.02,
     maxiter_pass1: int = 35,
     maxiter_pass2: int = 35,
 ) -> BSpline:
@@ -418,6 +486,7 @@ def _optimize_corridor_3d(
 
     n_all, n_c = len(y_all), len(c0_sub)
     rows, cols = np.arange(n_all), np.arange(n_c)
+    reg_vg = _make_smoothness_term(st, B1M, x1_offset, B2M, x2_offset, min_half_gap, bending_weight=bending_weight)
 
     def make_vg(tau_val: float):
         def val_and_grad(z: np.ndarray) -> tuple[float, np.ndarray]:
@@ -463,16 +532,8 @@ def _optimize_corridor_3d(
                 np.add.at(grad_x_ref, j1, ws[2 * n_all + n_c :] * dd1r)
             grad_z = -(BM_ref.T @ grad_x_ref)
 
-            dx_dy = (B1M @ z + x1_offset) / (-span_y)
-            d2x_dy2 = (B2M @ z + x2_offset) / (span_y ** 2)
-            inv_d = 1.0 / (1.0 + dx_dy * dx_dy)
-            inv_d52 = inv_d ** 2.5
-            sc_b = bending_weight * min_half_gap * (chord * chord) / n_eval
-            bend = sc_b * float(np.sum((d2x_dy2 * d2x_dy2) * inv_d52))
-            df1 = sc_b * (-5.0 * (d2x_dy2 * d2x_dy2) * dx_dy * inv_d52 * inv_d)
-            df2 = sc_b * (2.0 * d2x_dy2 * inv_d52)
-            grad_z += (B1M.T @ (df1 / (-span_y))) + (B2M.T @ (df2 / (span_y ** 2)))
-            return float(-smin + bend), grad_z
+            reg_val, reg_grad = reg_vg(z)
+            return float(-smin + reg_val), grad_z + reg_grad
 
         return val_and_grad
 
@@ -494,7 +555,7 @@ def build_curvilinear_flow_domain(
     periodic_method: str = "curvature",
     section_scales: tuple[float, ...] | None = None,
     max_inlet_lead_mm: float | None = None,
-    lead_fraction: float = 0.30,
+    lead_fraction: float = 0.50,
     n_interior_knots: int = 12,
 ) -> dict:
     """Build a curvilinear periodic flow domain for any stator or rotor blade.
