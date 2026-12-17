@@ -133,53 +133,30 @@ pressure samples, control polygon, and integrated convergent construction
 curve. That construction curve forms the convergent suction surface; it is
 not a mean-thickness camberline of the final fitted blade.
 
-## Smooth flow domain and placement
+## Curvilinear periodic flow domain
 
-`../../src/turbo_moc/geometry/passage_2d.py` constructs a reference with four joined sections:
+`../../src/turbo_moc/geometry/passage_2d.py` and `periodic_boundaries.py` construct a three-segment periodic reference spline shared by both stators and rotors:
 
-1. A clamped cubic B-spline blends axial inlet flow to the inlet metal angle.
-2. A convergent reference integrates a linear inlet-to-throat metal-angle law.
-   A cubic interpolant passes through its samples and enforces the endpoint
-   tangents used to join the neighboring sections.
-3. A straight divergent reference follows the planar MoC symmetry-axis
-   direction at the outlet metal angle, continuing to the blade's downstream
-   axial extremum.
-4. A clamped cubic B-spline blends the outlet metal angle back to axial flow.
+1. A clamped cubic B-spline (or straight line) inlet extension blends axial inflow to the inlet metal angle.
+2. A single $C^2$ cubic B-spline (`blade_reference_spline`, constructed with `nurbspy`) follows the curvilinear channel between adjacent blades from leading to trailing edge with exact inlet/outlet tangents ($G^1$) and zero trailing-edge curvature ($G^2$ into a straight outlet).
+3. A straight line (or clamped cubic B-spline) outlet extension continues from the trailing edge to the outlet cap.
 
-Before the domain shift, the reference begins its convergent section at the
-fitted contour's upstream axial extremum. Joins match tangent direction (G1);
-curvature continuity is not imposed. Zero inlet metal angle gives a straight
-upstream extension.
-
-The periodic sides are this reference translated by minus/plus half pitch in
-x. Straight pitch-wide caps connect their inlet and outlet endpoints. Gmsh
-uses the same definition: three B-splines and one straight line per side,
-with shared endpoint tags. It transfers the cubic extensions and convergent
-interpolant directly rather than converting plotting samples into CAD edges.
+The periodic sides are this reference translated by minus/plus half pitch in x. Straight pitch-wide caps connect their inlet and outlet endpoints. Gmsh receives the exact three B-spline curves per side with shared endpoint tags and periodic node constraints.
 
 | `flow_domain` setting | Meaning |
 | --- | --- |
+| `periodic_method` | `curvature` (default: curvature-optimized corridor maximizing clearance and minimizing bending energy, span-aware in 3D) or `euclidean` (closed-form Euclidean medial bisector spline) |
 | `inlet.extension_length` / `outlet.extension_length` | Cap distance from the blade's upstream/downstream axial extremum, divided by nominal total axial chord |
 | `inlet.extension_type` / `outlet.extension_type` | `bspline` or `straight`; tangent handles apply only to B-splines |
-| `domain_shift_mode` | `manual` or `auto` |
-| `domain_shift_value` | Manual pitchwise offset divided by pitch; positive moves the entire domain toward +x |
 | `inlet.axial_tangent` | Inlet extension's axial endpoint handle length / extension axial length |
 | `inlet.blade_tangent` | Inlet extension's blade-angle endpoint handle length / extension axial length |
 | `outlet.blade_tangent` | Outlet extension's blade-angle endpoint handle length / extension axial length |
 | `outlet.axial_tangent` | Outlet extension's axial endpoint handle length / extension axial length |
-| `number_of_points` | Plot samples per section and convergent interpolant samples; does not prescribe mesh node counts |
+| `number_of_points` | Plot samples per section; does not prescribe mesh node counts |
 
-Manual mode applies `domain_shift_value` as an absolute offset from the initial
-reference. Auto mode ignores that value and searches within plus/minus half
-a pitch for the rigid translation maximizing the smaller Euclidean
-blade-to-periodic clearance. A coarse scan brackets a bounded scalar search.
-Both modes translate the entire domain while leaving the blade fixed.
+Because the curvilinear periodic spline is intrinsically centered between neighboring blades, rigid pitchwise shifts (`domain_shift_mode` / `domain_shift_value`) are deprecated; legacy YAML files containing them are migrated automatically with a warning.
 
-The plot reports the applied shift and the minimum clearance on each side.
-Containment is checked before meshing. Clearance estimates use sampled curves;
-increase sampling when inspecting very small gaps. Centering redistributes
-available space and does not guarantee that a requested inflation thickness
-fits between neighboring blades.
+The plot reports the selected periodic method and minimum clearance on each side. Containment is checked before meshing. Clearance estimates use sampled curves; increase sampling when inspecting very small gaps. Centering maximizes available passage clearance and does not guarantee that an arbitrarily thick inflation stack fits between neighboring blades.
 
 ## Mesh sizing, curvature, and inflation
 
@@ -191,7 +168,11 @@ approximately `2*pi / (curvature_elements * abs(kappa))`: tighter bends receive
 smaller elements. Zero disables this curvature criterion.
 
 The final local size combines curvature, point sizes, and an automatic core
-sizing callback, bounded above by `numerics.domain_size`. Straight periodic portions
+sizing callback, bounded above by `numerics.domain_size`. When inflation layers
+are enabled, effective tangential blade spacing is automatically coupled to at
+most twice the resolved outer inflation height (`min(blade_size, 2 * h_last)`),
+and the core sizing callback expands convex wall spacing to the outer inflation
+front with a gentle area-growth target (`CORE_AREA_GROWTH = 1.12`). Straight periodic portions
 are governed by those other size controls. Plotting resolution does not fix
 1D mesh resolution. See the [Gmsh sizing documentation](https://gmsh.info/doc/texinfo/gmsh.html#Specifying-mesh-element-sizes).
 

@@ -195,3 +195,34 @@ def test_exact_blade_contour_round_trip(small_design):
     pts = np.column_stack((design.blade["blade_curve"]["x"], design.blade["blade_curve"]["y"]))
     proj = contour.project(pts)
     assert float(np.max(proj["dist"])) < 1e-7
+
+
+def test_coupled_2d_sizing_heuristics_defaults(small_design, tmp_path):
+    from turbo_moc.meshing import mesh_2d as msh2
+
+    assert np.isclose(msh2.CORE_AREA_GROWTH, 1.12)
+    assert np.isclose(msh2.OUTER_TANGENTIAL_ASPECT_LIMIT, 2.0)
+
+    # Caps requested blade_size to 2 * last_height when inflation is enabled
+    profile = {"enabled": True, "last_height": 0.07, "stack_thickness": 0.42}
+    assert np.isclose(msh2.effective_blade_size({"blade_size": 0.35}, profile), 0.14)
+    # Leaves smaller requested blade_size unchanged
+    assert np.isclose(msh2.effective_blade_size({"blade_size": 0.10}, profile), 0.10)
+    # Leaves requested blade_size unchanged when inflation is disabled
+    disabled = {"enabled": False, "last_height": 0.0, "stack_thickness": 0.0}
+    assert np.isclose(msh2.effective_blade_size({"blade_size": 0.35}, disabled), 0.35)
+
+    # Real 2D reference mesh records inflation_front basis and coupled effective blade size
+    nozzle, config = small_design
+    design = geo.build_design(nozzle, config)
+    summary = mesh.reference_mesh(design, config, tmp_path / "coupled_ref")
+    trans = summary["core_transition"]
+    assert trans["core_transition_basis"] == "inflation_front"
+    assert np.isclose(trans["area_growth_target"], 1.12)
+    expected_eff = min(
+        config["mesh"]["numerics"]["blade_size"],
+        2.0 * summary["inflation_profile"]["last_height"],
+    )
+    assert np.isclose(trans["effective_blade_size_mm"], expected_eff)
+    assert trans["tangential_spacing_max_mm"] <= expected_eff * 1.5
+

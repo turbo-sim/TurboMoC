@@ -100,8 +100,7 @@ Expand **Flow domain definition** to control the passage around the blade. These
 
 | Control | What to choose |
 | --- | --- |
-| **Domain shift mode** | Keep **auto** initially, or select **manual** to position the periodic boundaries yourself. |
-| **Domain shift value [pitch]** | Pitchwise shift as a fraction of pitch; used only in manual mode. |
+| **Periodic boundary method** | **Curvature-optimized corridor** (default) maximizes wall clearance and minimizes bending energy across span; **Euclidean medial spline** computes a closed-form geometric bisector. |
 | **Number of points** | Sampling of the domain curves. Mesh resolution is controlled separately in **Mesh generation**. |
 | **Inlet / Outlet → Extension type** | Choose **Smooth B-spline** or **Straight line** independently at each end. The defaults are a smooth inlet and a straight outlet. |
 | **Inlet / Outlet → Extension length [chords]** | Distance to the inlet or outlet, expressed in reference chord lengths. |
@@ -109,7 +108,7 @@ Expand **Flow domain definition** to control the passage around the blade. These
 
 A straight extension continues the blade-reference tangent to the inlet or outlet plane. Changing extension type can move where the periodic boundaries meet that plane; inspect the resulting domain before meshing. For a connected stator–rotor pair, the app derives the two internal extension lengths from the inter-row gap, as described below.
 
-Saved YAML files use the same nested **Inlet** and **Outlet** groups. Older flat flow-domain settings are converted when loaded. If extension types were omitted, choose **Smooth B-spline** at both ends to reproduce the earlier all-smooth construction.
+Saved YAML files use the same nested **Inlet** and **Outlet** groups. Older flat flow-domain settings or legacy `domain_shift_mode` / `domain_shift_value` fields are migrated automatically when loaded. If extension types were omitted, choose **Smooth B-spline** at both ends to reproduce the earlier all-smooth construction.
 
 <img src="assets/app_user_guide/15-flow-domain.png" alt="Current nested inlet and outlet extension controls, with the stator's derived outlet interface and extension lengths annotated." width="680">
 
@@ -248,7 +247,7 @@ Distinguish shape from resolution: **r trailing** or the rotor's **le te ratio**
 
 ## 7. Generate and explore the 3D mesh
 
-Under **Span discretization**, retain **span layers = 25** and **span stretch = 1.5**. Span layers divide the distance from hub to shroud. Positive stretch clusters stations toward both endwalls; zero gives uniform spacing. This is separate from blade-wall inflation.
+Under **Span discretization**, retain **span layers = 25**, **span stretch = 1.5**, and **3D deformation method = P1 elasticity (seamless + wall sliding)**. Span layers divide the distance from hub to shroud. Positive stretch clusters stations toward both endwalls; zero gives uniform spacing. This is separate from blade-wall inflation. **3D deformation method** selects how the 2D reference section deforms across span: **P1 elasticity (seamless + wall sliding)** (default, collar-stiffened vector elasticity with coupled periodic boundaries and exact CAD wall sliding for stators), **Thin-plate spline RBF** (global radial-basis interpolation with periodic-guide background), or **Harmonic 1/L² (legacy)** (the original scalar graph Laplacian). Changing the deformation method reuses the existing 2D mesh without remeshing 2D.
 
 Click **Generate 3D mesh**. The app maps and sweeps the section mesh through the channel, checks the resulting cells, and prepares the report.
 

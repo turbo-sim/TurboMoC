@@ -36,7 +36,23 @@ logger = get_logger("gmsh.meshing")
 
 # Internal target for area growth through the approximately isotropic core.
 # This is a sizing target, not a bound on the generated cells' area ratios.
-CORE_AREA_GROWTH = 1.2
+CORE_AREA_GROWTH = 1.12
+# Maximum tangential-to-normal aspect ratio for the outermost inflation layer
+# (TurboDash/ScaMesh coupled sizing heuristic: blade_size <= 2 * h_last).
+OUTER_TANGENTIAL_ASPECT_LIMIT = 2.0
+
+
+def effective_blade_size(numerics, profile):
+    """Couple wall tangential spacing to the outer inflation height (<= 2 * h_last).
+
+    Prevents high-aspect outer boundary-layer cells from handing long edges
+    directly into the unstructured core when the requested ``blade_size``
+    exceeds twice the resolved outer inflation height.
+    """
+    requested = float(numerics["blade_size"])
+    if profile["enabled"] and profile["last_height"] > 0.0:
+        return min(requested, OUTER_TANGENTIAL_ASPECT_LIMIT * float(profile["last_height"]))
+    return requested
 
 
 def validate_mesh_settings(settings):
@@ -332,43 +348,73 @@ def calculate_inflation_profile(inflation):
     }
 
 
-def core_mesh_size(distance, tangent_size, profile, domain_size, recombine=True):
-    """Match the nominal last-layer area, then grade towards the far field.
+def core_mesh_size(
+    distance,
+    tangent_size,
+    profile,
+    domain_size,
+    recombine=True,
+    area_growth=CORE_AREA_GROWTH,
+):
+    """Match the nominal last-layer area at the inflation front, then grade towards far field.
 
-    Last-layer area is estimated as tangential spacing times normal height.
-    Convert it to a square/equilateral-triangle size; this keeps the two wall
-    directions independent. A small linear size gradient gives approximately
-    CORE_AREA_GROWTH between successive regular core cells.
+    Last-layer area is estimated as outer-front tangential spacing times normal
+    height. Convert it to a square/equilateral-triangle size; this keeps the two
+    wall directions independent. A small linear size gradient gives
+    approximately ``area_growth`` between successive regular core cells.
     """
     if profile["enabled"]:
         shape_factor = 1.0 if recombine else np.sqrt(3) / 4
         start_size = np.sqrt(
-            tangent_size * profile["last_height"] * CORE_AREA_GROWTH / shape_factor
+            tangent_size * profile["last_height"] * area_growth / shape_factor
         )
         # The first core cells still share long edges with inflation quads.
         # Limit their normal step as well as their equivalent area size.
-        start_size = np.minimum(start_size, profile["last_height"] * CORE_AREA_GROWTH)
+        start_size = np.minimum(start_size, profile["last_height"] * area_growth)
     else:
         start_size = tangent_size
-    gradient = np.sqrt(CORE_AREA_GROWTH) - 1
+    gradient = np.sqrt(area_growth) - 1
     outside = np.maximum(0.0, np.asarray(distance) - profile["stack_thickness"])
     return np.minimum(domain_size, start_size + gradient * outside)
 
 
 def configure_core_transition(
-    blade_curves, numerics, profile, pitch=None, use_mesh=False
+    blade_curves,
+    numerics,
+    profile,
+    pitch=None,
+    use_mesh=False,
+    *,
+    area_growth=CORE_AREA_GROWTH,
 ):
     """Install local, periodic sizing; refresh from actual wall edges after 1D.
 
-    Before the 1D mesh exists, CAD samples and curvature estimate tangential
-    spacing. Afterwards, actual blade-edge lengths replace that estimate.
-    The blade's 1D sizing remains separate from the core's area-based sizing.
+    Couples tangential wall spacing to ``<= 2 * last_height`` and expands
+    convex wall spacing to the outer inflation front
+    ``h_front = h_wall * (1 + max(0, kappa) * stack_thickness)`` so rounded
+    leading/trailing-edge fans transition smoothly into the core mesh.
     """
-    starts, ends, tangents = [], [], []
+    eff_blade_size = effective_blade_size(numerics, profile)
+    area_growth = float(area_growth)
+
+    # Signed area orientation of the closed blade contour for convex curvature sign.
+    signed_area = 0.0
+    for curve in blade_curves:
+        lo, hi = gmsh.model.getParametrizationBounds(1, curve)
+        sample = np.asarray(
+            gmsh.model.getValue(1, curve, np.linspace(lo[0], hi[0], 101))
+        ).reshape(-1, 3)[:, :2]
+        signed_area += float(
+            np.sum(sample[:-1, 0] * sample[1:, 1] - sample[1:, 0] * sample[:-1, 1]) / 2.0
+        )
+    orientation = -1.0 if signed_area < 0 else 1.0
+
+    starts, ends, tangents, curvatures = [], [], [], []
     if use_mesh:
         tags, values, _ = gmsh.model.mesh.getNodes()
         xy = dict(zip(tags, np.asarray(values).reshape(-1, 3)[:, :2]))
     for curve in blade_curves:
+        lo, hi = gmsh.model.getParametrizationBounds(1, curve)
         if use_mesh:
             kinds, _, nodes = gmsh.model.mesh.getElements(1, curve)
             if any(kind != 1 for kind in kinds):
@@ -377,34 +423,65 @@ def configure_core_transition(
             points = np.array([[xy[a], xy[b]] for a, b in edges])
             start, end = points[:, 0], points[:, 1]
             tangent = np.linalg.norm(end - start, axis=1)
+            if profile["enabled"]:
+                xyz_ep = np.pad(points, ((0, 0), (0, 0), (0, 1)))
+                params = np.clip(
+                    np.asarray(
+                        gmsh.model.getParametrization(1, curve, xyz_ep.ravel().tolist())
+                    )
+                    .reshape(-1, 2)
+                    .mean(axis=1),
+                    lo[0],
+                    hi[0],
+                )
+            else:
+                params = None
         else:
-            lo, hi = gmsh.model.getParametrizationBounds(1, curve)
             parameters = np.linspace(lo[0], hi[0], 1001)
             points = np.asarray(gmsh.model.getValue(1, curve, parameters)).reshape(
                 -1, 3
             )[:, :2]
             start, end = points[:-1], points[1:]
-            tangent = np.full(len(start), numerics["blade_size"])
+            params = 0.5 * (parameters[:-1] + parameters[1:])
+            tangent = np.full(len(start), eff_blade_size)
             if numerics["curvature_elements"]:
-                curvature = np.abs(
-                    gmsh.model.getCurvature(
-                        1, curve, (parameters[:-1] + parameters[1:]) / 2
-                    )
-                )
+                curvature = np.abs(gmsh.model.getCurvature(1, curve, params))
                 tangent = np.minimum(
                     tangent,
                     2
                     * np.pi
                     / (numerics["curvature_elements"] * np.maximum(curvature, 1e-12)),
                 )
+        if profile["enabled"] and params is not None:
+            first = np.asarray(gmsh.model.getDerivative(1, curve, params)).reshape(-1, 3)
+            second = np.asarray(
+                gmsh.model.getSecondDerivative(1, curve, params)
+            ).reshape(-1, 3)
+            speed3 = np.linalg.norm(first, axis=1) ** 3
+            scurv = np.divide(
+                first[:, 0] * second[:, 1] - first[:, 1] * second[:, 0],
+                speed3,
+                out=np.zeros(len(start)),
+                where=speed3 > 0,
+            )
+        else:
+            scurv = np.zeros(len(start))
         starts.append(start)
         ends.append(end)
         tangents.append(tangent)
-    starts, ends, tangents = (
+        curvatures.append(orientation * scurv)
+    starts, ends, tangents, curvatures = (
         np.vstack(starts),
         np.vstack(ends),
         np.concatenate(tangents),
+        np.concatenate(curvatures),
     )
+    if profile["enabled"]:
+        front_tangents = tangents * (
+            1.0 + np.maximum(0.0, curvatures) * profile["stack_thickness"]
+        )
+    else:
+        front_tangents = tangents.copy()
     centre_x = float(np.mean((starts[:, 0] + ends[:, 0]) / 2))
     if pitch is not None:
         # Wrap query x into one pitch, and include both neighbouring blades.
@@ -412,7 +489,7 @@ def configure_core_transition(
         shifts = np.array([[-pitch, 0.0], [0.0, 0.0], [pitch, 0.0]])
         starts = np.vstack([starts + shift for shift in shifts])
         ends = np.vstack([ends + shift for shift in shifts])
-        tangents = np.tile(tangents, 3)
+        front_tangents = np.tile(front_tangents, 3)
     vectors = ends - starts
     squared_lengths = np.einsum("ij,ij->i", vectors, vectors)
     if np.any(squared_lengths <= 0):
@@ -424,7 +501,7 @@ def configure_core_transition(
         if dim == 0:
             return current_size
         if dim == 1 and tag in blade_tags:
-            return min(current_size, numerics["blade_size"])
+            return min(current_size, eff_blade_size)
         if pitch is not None:
             x = centre_x + (x - centre_x + pitch / 2) % pitch - pitch / 2
         point = np.array([x, y])
@@ -443,23 +520,31 @@ def configure_core_transition(
         nearest = np.argmin(distances)
         size = core_mesh_size(
             distances[nearest],
-            tangents[candidates[nearest]],
+            front_tangents[candidates[nearest]],
             profile,
             numerics["domain_size"],
             numerics.get("recombine", True),
+            area_growth=area_growth,
         )
         # Keep Gmsh's curvature and point-size constraints when they are finer.
         return float(min(current_size, size))
 
     gmsh.model.mesh.setSizeCallback(size_callback)
     start_sizes = core_mesh_size(
-        0.0, tangents, profile, numerics["domain_size"], numerics.get("recombine", True)
+        0.0,
+        front_tangents,
+        profile,
+        numerics["domain_size"],
+        numerics.get("recombine", True),
+        area_growth=area_growth,
     )
     distances = profile["stack_thickness"] + (numerics["domain_size"] - start_sizes) / (
-        np.sqrt(CORE_AREA_GROWTH) - 1
+        np.sqrt(area_growth) - 1
     )
     return {
-        "area_growth_target": CORE_AREA_GROWTH,
+        "area_growth_target": area_growth,
+        "core_transition_basis": "inflation_front",
+        "effective_blade_size_mm": float(eff_blade_size),
         "tangential_spacing_source": (
             "measured blade edges" if use_mesh else "CAD curvature estimate"
         ),
@@ -1558,7 +1643,7 @@ def create_mesh(blade, curves, settings, output_dir, show_gui=True):
         gmsh.option.setNumber("Geometry.NumSubEdges", 500)
         gmsh.model.add("stator_passage")
         logger.info("  Build blade CAD, fluid surface and periodic boundaries.")
-        blade_curves = add_blade_boundary(blade, numerics["blade_size"])
+        blade_curves = add_blade_boundary(blade, effective_blade_size(numerics, profile))
         surface, boundaries = add_periodic_passage(
             curves, blade_curves, blade["pitch"], numerics["domain_size"]
         )
@@ -1790,7 +1875,7 @@ def main(config_file, output_dir="output", *, row_id=None):
             log.step(logger, 4, total_steps, "Generate, validate and export the mesh")
             if not geo.assess_clearance(blade, curves)["contained"]:
                 raise ValueError(
-                    "Cannot mesh: the selected domain shift places a periodic boundary inside the blade."
+                    "Cannot mesh: the periodic boundary intersects the blade."
                 )
             create_mesh(
                 blade, curves, config["mesh"], output_dir, show_gui=config["mesh"]["show_gui"]

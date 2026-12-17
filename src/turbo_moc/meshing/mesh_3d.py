@@ -62,11 +62,13 @@ def generate_section(blade, curves, numerics, *, progress=None):
 
     report("Build reference CAD", 0.05)
     gmsh.model.add("conformal_reference_section")
-    blade_curves = msh2.add_blade_boundary(blade, numerics["blade_size"])
+    profile = msh2.calculate_inflation_profile(numerics["inflation_layers"])
+    blade_curves = msh2.add_blade_boundary(
+        blade, msh2.effective_blade_size(numerics, profile)
+    )
     surface, boundaries = msh2.add_periodic_passage(
         curves, blade_curves, blade["pitch"], numerics["domain_size"]
     )
-    profile = msh2.calculate_inflation_profile(numerics["inflation_layers"])
     msh2.set_mesh_sizes(blade_curves, numerics, profile, blade["pitch"])
     msh2.add_inflation_layers(blade_curves, numerics)
     msh2.configure_recombination(surface, numerics)
