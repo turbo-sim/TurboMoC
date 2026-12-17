@@ -33,11 +33,13 @@ DEFAULTS = {
     "outlet_blade_tangent": 0.35,
     "outlet_axial_tangent": 0.35,
     "num_points": 200,
+    "reference_line": "construction",
 }
+REFERENCE_LINES = ("construction", "midline")
 
 
 def validate_flow_domain_settings(settings):
-    """Validate extension types, dimensionless handles, and sampling resolution."""
+    """Validate extension types, reference line, dimensionless handles, and sampling resolution."""
     options = DEFAULTS | settings
     unknown = set(settings) - set(DEFAULTS)
     if unknown:
@@ -45,7 +47,9 @@ def validate_flow_domain_settings(settings):
     for side in ("inlet", "outlet"):
         if options[f"{side}_extension_type"] not in ("bspline", "straight"):
             raise ValueError(f"flow_domain.{side}_extension_type must be bspline or straight.")
-    for key in DEFAULTS.keys() - {"num_points", "inlet_extension_type", "outlet_extension_type"}:
+    if options["reference_line"] not in REFERENCE_LINES:
+        raise ValueError("flow_domain.reference_line must be construction or midline.")
+    for key in DEFAULTS.keys() - {"num_points", "inlet_extension_type", "outlet_extension_type", "reference_line"}:
         value = options[key]
         if not np.isfinite(value) or not 0 < value < 1:
             raise ValueError(f"passage.smooth.{key} must be in (0, 1).")
@@ -191,7 +195,10 @@ def generate_flow_domain(blade, wall, *, inlet_chords, outlet_chords, smooth=Non
                          domain_shift_mode="manual", domain_shift=0.):
     """Build the extended reference, +/- half-pitch periodics, and flat caps.
 
-    Cap axial positions use the contour extrema and nominal axial chord.
+    ``smooth.reference_line`` selects the reference: "construction" (default)
+    integrates the metal-angle law and continues the MoC axis; "midline" fits
+    a cubic through the blade's 10/50/90% chord midpoints. Cap axial positions
+    use the contour extrema and nominal axial chord.
     Smooth far-field pitchwise positions assume half of each
     extension's axial travel occurs at the blade angle; straight extensions
     continue the blade tangent for the full travel. Handle lengths are
@@ -202,6 +209,67 @@ def generate_flow_domain(blade, wall, *, inlet_chords, outlet_chords, smooth=Non
     if not np.isfinite([inlet_chords, outlet_chords, blade["pitch"]]).all() or min(
             inlet_chords, outlet_chords, blade["pitch"]) <= 0:
         raise ValueError("Passage extents and pitch must be finite and positive.")
+    if options["reference_line"] == "midline":
+        domain = _midline_domain(blade, inlet_chords, outlet_chords, options)
+    else:
+        domain = _construction_domain(blade, wall, inlet_chords, outlet_chords, options)
+    if domain_shift_mode != "auto":
+        return apply_domain_shift(blade, domain, domain_shift)
+    try:
+        centered = auto_center_flow_domain(blade, domain)
+        if assess_clearance(blade, centered)["contained"]:
+            return centered
+    except ValueError:
+        pass
+    return midline_flow_domain(blade, inlet_chords, outlet_chords, smooth or {})
+
+
+def _midline_domain(blade, inlet_chords, outlet_chords, options):
+    """Reference through the blade's slice midpoints, with the same smooth caps.
+
+    Uses the rotor's one-cubic construction, so the reference follows the fitted
+    blade instead of the MoC construction line. Its endpoints sit on the 10% and
+    90% chord guides; the extensions join there with the metal-angle tangents.
+    """
+    from turbo_moc.geometry.rotor_blade import _bezier_reference
+
+    count = options["num_points"]
+    contour = blade_contour(blade)
+    middle, middle_spline, guides = _bezier_reference(
+        contour, blade["metal_angle_in"], blade["metal_angle_out"], count)
+    chord = blade["axial_chord_convergent"] + blade["axial_chord_divergent"]
+    inlet_y = contour[:, 1].max() + inlet_chords * chord
+    outlet_y = contour[:, 1].min() - outlet_chords * chord
+    upstream = inlet_y - middle[0, 1]
+    downstream = middle[-1, 1] - outlet_y
+    if min(upstream, downstream) <= 0:
+        raise ValueError("Inlet/outlet caps must lie beyond the reference camberline.")
+    beta_in, beta_out = blade["metal_angle_in"], blade["metal_angle_out"]
+    axial = np.array([0., -1.])
+    inlet_point = middle[0] + [-0.5 * upstream * np.tan(np.deg2rad(beta_in)), upstream]
+    outlet_point = middle[-1] + [0.5 * downstream * np.tan(np.deg2rad(beta_out)), -downstream]
+    inlet, inlet_cp, inlet_spline = extension_curve(
+        inlet_point, middle[0], axial, metal_direction(beta_in),
+        upstream * options["inlet_axial_tangent"], upstream * options["inlet_blade_tangent"], count,
+        kind=options["inlet_extension_type"], side="inlet")
+    outlet, outlet_cp, outlet_spline = extension_curve(
+        middle[-1], outlet_point, metal_direction(beta_out), axial,
+        downstream * options["outlet_blade_tangent"], downstream * options["outlet_axial_tangent"], count,
+        kind=options["outlet_extension_type"], side="outlet")
+    reference = np.vstack((inlet, middle[1:], outlet[1:]))
+    return _domain(reference, blade["pitch"]) | {
+        "blade_reference": middle, "blade_reference_spline": middle_spline,
+        "blade_reference_guides": guides,
+        "inlet_extension": inlet, "outlet_extension": outlet,
+        "inlet_control_points": inlet_cp, "outlet_control_points": outlet_cp,
+        "inlet_spline": inlet_spline, "outlet_spline": outlet_spline,
+        "reference_spline_names": ["inlet_spline", "blade_reference_spline", "outlet_spline"],
+        "reference_sample_counts": [count, count, count],
+    }
+
+
+def _construction_domain(blade, wall, inlet_chords, outlet_chords, options):
+    """Reference from the integrated convergent law and the straight MoC axis."""
     count = options["num_points"]
     convergent, divergent = blade_reference_camberline(blade, wall, count)
     # A cubic interpolant represents the integrated reference in CAD, with
@@ -237,22 +305,13 @@ def generate_flow_domain(blade, wall, *, inlet_chords, outlet_chords, smooth=Non
         downstream * options["outlet_axial_tangent"], count,
         kind=options["outlet_extension_type"], side="outlet")
     reference = np.vstack((inlet, convergent[1:], divergent[1:], outlet[1:]))
-    domain = _domain(reference, blade["pitch"]) | {
+    return _domain(reference, blade["pitch"]) | {
         "convergent": convergent, "divergent": divergent,
         "inlet_extension": inlet, "outlet_extension": outlet,
         "inlet_control_points": inlet_cp, "outlet_control_points": outlet_cp,
         "inlet_spline": inlet_spline, "outlet_spline": outlet_spline,
         "convergent_spline": convergent_spline,
     }
-    if domain_shift_mode != "auto":
-        return apply_domain_shift(blade, domain, domain_shift)
-    try:
-        centered = auto_center_flow_domain(blade, domain)
-        if assess_clearance(blade, centered)["contained"]:
-            return centered
-    except ValueError:
-        pass
-    return midline_flow_domain(blade, inlet_chords, outlet_chords, smooth or {})
 
 
 def midline_flow_domain(blade, inlet_chords, outlet_chords, smooth):

@@ -286,6 +286,11 @@ def controls(value, prefix, row_id, *, hidden_paths=()):
                 {"label": "Smooth B-spline", "value": "bspline"},
                 {"label": "Straight line", "value": "straight"}],
                 value=item, clearable=False)
+        elif name == "reference_line" and prefix == "flow_domain":
+            widget = dcc.Dropdown(id=identifier, options=[
+                {"label": "Construction (MoC-based, default)", "value": "construction"},
+                {"label": "Blade midline (10/50/90% midpoints)", "value": "midline"}],
+                value=item, clearable=False)
         elif isinstance(item, bool):
             widget = dcc.Dropdown(id=identifier, options=[
                 {"label": "Yes", "value": True}, {"label": "No", "value": False}],
@@ -305,6 +310,10 @@ def controls(value, prefix, row_id, *, hidden_paths=()):
                      "Straight line continues the blade-reference tangent to the cap plane. "
                      "Tangent handle settings apply only to the B-spline. "
                      "Defaults: smooth inlet, straight outlet.")
+        if name == "reference_line" and prefix == "flow_domain":
+            title = ("Stator passage reference. Construction (default) keeps the MoC-based line. "
+                     "Blade midline runs one cubic through the blade's 10/50/90% chord midpoints, "
+                     "so the half-pitch periodics follow the blade.")
         if path == "mesh.numerics.recombine_minimum_quality":
             widget.min, widget.max = 0, 1
             title = ("Minimum Gmsh quality for recombined quadrilaterals (0–1; default 0.1). "
@@ -470,9 +479,14 @@ def flow_domain_controls(project, row):
 
     Hidden controls remain mounted so switching to a single row restores its
     saved extension, instead of writing the derived assembly value into YAML.
+    Rotor passages always use the blade midline, so only stator rows expose
+    the reference-line choice.
     """
     internal = internal_domain_sides(project, row["id"])
-    children = controls(row["geometry"]["flow_domain"], "flow_domain", row["id"],
+    settings = dict(row["geometry"]["flow_domain"])
+    if row["role"] == "stator":
+        settings = {"reference_line": "construction", **settings}
+    children = controls(settings, "flow_domain", row["id"],
         hidden_paths={f"flow_domain.{side}.extension_length" for side in internal})
     children.append(html.Div(id={"type": "shared-domain", "row": row["id"]},
         className="computed-inlet"))

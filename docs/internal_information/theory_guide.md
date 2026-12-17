@@ -341,6 +341,8 @@ This ratio provides a direct check on how blade count and meridional dimensions 
 
 The passage reference line is assembled from a convergent turning construction, a straight divergent construction following the MoC exit direction, and smooth inlet/outlet extensions. It is a geometric construction line, not a recovered mean-thickness camberline or a computed flow streamline. Translating it by $\pm p_{\mathrm{ref}}/2$ gives the two periodic sides.
 
+An optional stator midline reference replaces the construction line by one cubic Bezier through the blade's 10%, 50% and 90% chord midpoints, the rotor's construction. Its two handle lengths are solved so the curve passes through the mid-chord guide, with the metal angles as end tangents. The same inlet/outlet extensions and caps apply. Because it follows the fitted blade, it can keep more clearance to the periodic sides near the hub, but it is not uniformly better; the construction line remains the default.
+
 One manual or automatically selected pitchwise translation centers the passage around the blade. Automatic placement maximizes the smaller sampled clearance to the two periodic sides. It uses a coarse search followed by bounded optimization; the result is not a proof of a global optimum for arbitrary geometry.
 
 ### 4.2. Similar sections, fixed pitch and fixed placement

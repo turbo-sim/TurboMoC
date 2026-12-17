@@ -157,8 +157,17 @@ uses the same definition: three B-splines and one straight line per side,
 with shared endpoint tags. It transfers the cubic extensions and convergent
 interpolant directly rather than converting plotting samples into CAD edges.
 
+Set `flow_domain.reference_line: midline` to replace the construction line with
+one cubic through the blade's 10%, 50% and 90% chord midpoints, the same
+reference the rotor uses. The extensions and caps are unchanged. The midline
+follows the fitted blade, so it often keeps more clearance at the hub, but it
+is not uniformly better: check the mesh quality of each span. The default
+`construction` keeps existing results unchanged.
+
 | `flow_domain` setting | Meaning |
 | --- | --- |
+| `reference_line` | `construction` (default) or `midline`; stator rows only, rotor passages always use the midline |
+| `2D_shape_optimization` | `false` (default). `true` skips the hub (η=0) and tip (η=1) containment checks in `blade_row.build_design`; midspan is still checked. Use only when the hub and tip sections are not meshed |
 | `inlet.extension_length` / `outlet.extension_length` | Cap distance from the blade's upstream/downstream axial extremum, divided by nominal total axial chord |
 | `inlet.extension_type` / `outlet.extension_type` | `bspline` or `straight`; tangent handles apply only to B-splines |
 | `domain_shift_mode` | `manual` or `auto` |

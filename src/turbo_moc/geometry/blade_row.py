@@ -52,6 +52,10 @@ class Design:
         scale = channel.section_scale(float(eta))
         return np.array([0.0, station * (radius(.5) / radius(float(eta)) - scale)])
 
+    def _endpoint_check_disabled(self, eta):
+        """Hub (eta=0) and tip (eta=1) containment is skipped when flow_domain.2D_shape_optimization is true."""
+        return bool(self.flow_domain.get("2D_shape_optimization", False)) and float(eta) in (0.0, 1.0)
+
     def section(self, eta):
         """Scale shape/chord while retaining pitch and the reference translation (plus the edge-stacking offset)."""
         scale = self.meridional_channel.section_scale(float(eta))
@@ -91,7 +95,8 @@ class Design:
         # fraction. Rebuild its extension after the section's blade is scaled.
         curves = apply_interfaces(self.meridional_channel, blade, curves,
                                   self.assembly, self.flow_domain, float(eta))
-        require_containment(blade, curves)
+        if not self._endpoint_check_disabled(eta):
+            require_containment(blade, curves)
         return blade, curves
 
 
@@ -135,8 +140,9 @@ def build_design(nozzle, config, *, definition=None, template=None):
     design = Design(meridional_channel, blade, curves, assembly, settings)
     # Endpoint checks provide a quick early error; every sweep station is checked
     # again during meshing. This does not claim a proof over continuous span.
-    design.section(0.0)
-    design.section(1.0)
+    if not settings.get("2D_shape_optimization", False):
+        design.section(0.0)
+        design.section(1.0)
     return design
 
 

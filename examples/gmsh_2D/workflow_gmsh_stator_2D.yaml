@@ -70,6 +70,7 @@ rows:
     flow_domain:
       domain_shift_mode: auto
       domain_shift_value: 0
+      2D_shape_optimization: false  # true skips the hub (eta=0) and tip (eta=1) containment checks; midspan-only studies
       number_of_points: 120
       inlet:
         extension_type: bspline

@@ -55,6 +55,11 @@ clearance-maximizing tangential shift remain in use; no additional YAML fields
 are needed. The [construction example](../../../examples/moc_design/rotor_flow_domain_construction.py)
 plots the package geometry, its control points and extension joins.
 
+Stator rows can select the same midline reference with
+`flow_domain.reference_line: midline` (default `construction`). The GUI exposes
+this choice on stator rows only; see the gmsh_2D readme for the construction and
+placement checks.
+
 The **Calculate** checkbox menu selects All rows, Stator or Rotor independently of
 plot visibility and report selection. It sits beside the three calculation buttons
 in the main toolbar and applies to both workspaces. Clearing all rows disables calculation.

@@ -6,6 +6,7 @@ FIELDS = {"extension_type": "extension_type", "extension_length": "chords",
           "axial_tangent": "axial_tangent", "blade_tangent": "blade_tangent"}
 DEFAULTS = {
     "domain_shift_mode": "auto", "domain_shift_value": 0.0, "number_of_points": 120,
+    "reference_line": "construction", "2D_shape_optimization": False,
     "inlet": {"extension_type": "bspline", "extension_length": 1.5,
               "axial_tangent": 0.35, "blade_tangent": 0.35},
     "outlet": {"extension_type": "straight", "extension_length": 2.0,
@@ -47,6 +48,8 @@ def normalize(domain, *, defaults=None):
         source[side] = {name: values[name] for name in FIELDS if name in values}
     for name, value in (defaults or {}).items():
         source.setdefault(name, deepcopy(value))
+    if not isinstance(source.get("2D_shape_optimization", False), bool):
+        raise ValueError("flow_domain.2D_shape_optimization must be true or false.")
     unknown = source.keys() - DEFAULTS.keys()
     if unknown:
         raise ValueError(f"Unknown flow_domain options: {sorted(unknown)}.")
@@ -58,7 +61,8 @@ def to_flat(domain):
     domain = normalize(domain)
     result = {old: domain[new] for new, old in (
         ("domain_shift_mode", "domain_shift_mode"), ("domain_shift_value", "domain_shift"),
-        ("number_of_points", "num_points")) if new in domain}
+        ("number_of_points", "num_points"), ("reference_line", "reference_line"),
+        ("2D_shape_optimization", "2D_shape_optimization")) if new in domain}
     for side in ("inlet", "outlet"):
         result.update({f"{side}_{suffix}": domain[side][name]
                        for name, suffix in FIELDS.items() if name in domain[side]})
@@ -69,5 +73,6 @@ def to_passage(domain):
     """Adapt to the historical passage/smooth contract used by planar geometry."""
     result = to_flat(domain)
     result["smooth"] = {name: result.pop(name) for name in list(result)
-                        if name not in {"domain_shift_mode", "domain_shift", "inlet_chords", "outlet_chords"}}
+                        if name not in {"domain_shift_mode", "domain_shift", "inlet_chords", "outlet_chords",
+                                        "2D_shape_optimization"}}
     return result
