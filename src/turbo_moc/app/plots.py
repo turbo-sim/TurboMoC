@@ -185,7 +185,7 @@ def _flow_domain_extensions(result, design, *, label="", offset=0):
 
     Use the same span-dependent sections as the mesh sweep, including shared
     physical interfaces. Sampling these curves never generates a mesh or
-    repeats the reference blade-placement optimisation.
+    recomputes the reference periodic spline.
     """
     mapping = design.meridional_channel
     height_max = 0.0

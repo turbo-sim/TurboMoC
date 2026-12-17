@@ -85,11 +85,11 @@ def test_linear_chord_preserves_template_pitch_and_one_placement(linear_case, mo
     })
     source_chord = np.ptp(geo.planar.blade_contour(template)[:, 1])
     calls = []
-    real = geo.planar.auto_center_flow_domain
+    real = geo.planar.generate_flow_domain
     def count(*args, **kwargs):
         calls.append(1)
         return real(*args, **kwargs)
-    monkeypatch.setattr(geo.planar, "auto_center_flow_domain", count)
+    monkeypatch.setattr(geo.planar, "generate_flow_domain", count)
     design = geo.build_design(nozzle, config, template=template)
     assert design.meridional_channel.pitch == pytest.approx(template["pitch"] * 20 / source_chord)
     assert np.ptp(geo.planar.blade_contour(design.blade)[:, 1]) == pytest.approx(20)

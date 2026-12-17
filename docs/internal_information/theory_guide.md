@@ -339,13 +339,9 @@ $$
 
 This ratio provides a direct check on how blade count and meridional dimensions influence the available passage width.
 
-The passage reference line is assembled from a convergent turning construction, a straight divergent construction following the MoC exit direction, and smooth inlet/outlet extensions. It is a geometric construction line, not a recovered mean-thickness camberline or a computed flow streamline. Translating it by $\pm p_{\mathrm{ref}}/2$ gives the two periodic sides.
+The passage reference line is a single $C^2$ cubic B-spline (`blade_reference_spline`) built between neighboring blade contours in the conformal plane using `nurbspy` basis functions. In `euclidean` mode, vectorized `cKDTree` bisection solves for the equidistant medial locus between adjacent blades and fits a clamped cubic B-spline matching the inlet and outlet metal angles ($G^1$) with zero trailing-edge curvature ($G^2$ into a straight outlet). In `curvature` mode (the default), analytical-gradient `L-BFGS-B` optimization refines the free spline control points to jointly maximize soft-minimum wall clearance and minimize geometric bending energy $\int \kappa(s)^2\,ds$ — evaluated across `(hub, midspan, tip)` whenever spanwise conformal scaling departs from unity. Translating the resulting reference spline by $\pm p_{\mathrm{ref}}/2$ gives the two intrinsically centered periodic sides, eliminating rigid pitchwise shift searches.
 
-An optional stator midline reference replaces the construction line by one cubic Bezier through the blade's 10%, 50% and 90% chord midpoints, the rotor's construction. Its two handle lengths are solved so the curve passes through the mid-chord guide, with the metal angles as end tangents. The same inlet/outlet extensions and caps apply. Because it follows the fitted blade, it can keep more clearance to the periodic sides near the hub, but it is not uniformly better; the construction line remains the default.
-
-One manual or automatically selected pitchwise translation centers the passage around the blade. Automatic placement maximizes the smaller sampled clearance to the two periodic sides. It uses a coarse search followed by bounded optimization; the result is not a proof of a global optimum for arbitrary geometry.
-
-### 4.2. Similar sections, fixed pitch and fixed placement
+### 4.2. Similar sections and fixed pitch
 
 At a span station $\eta$, define
 
@@ -361,16 +357,14 @@ $$
 \tag{19}
 $$
 
-Let $\boldsymbol\Delta=(\Delta_x,0)$ be the passage translation chosen at reference span. If $\mathbf c_{\mathrm{ref}}$ is the shifted construction line, the corresponding line at another span is
+If $\mathbf c_{\mathrm{ref}}$ is the reference periodic centerline, the corresponding centerline at span $\eta$ scales directly with the section (plus any axial edge-stacking offset for an upstream shared interface):
 
 $$
-\mathbf c_\eta
-=a(\eta)(\mathbf c_{\mathrm{ref}}-\boldsymbol\Delta)
-+\boldsymbol\Delta.
+\mathbf c_\eta=a(\eta)\mathbf c_{\mathrm{ref}}.
 \tag{20}
 $$
 
-The periodic sides are then reconstructed as
+The periodic sides are then reconstructed at the fixed angular pitch as
 
 $$
 \mathbf c_{L,\eta}
@@ -383,9 +377,9 @@ $$
 \tag{21}
 $$
 
-Thus the section scale changes, but the angular pitch and the selected reference-plane translation remain fixed. Scaling both periodic sides directly would produce $a(\eta)p_{\mathrm{ref}}$, which would represent the wrong machine sector.
+Thus the section scale changes while angular pitch remains fixed. Scaling both periodic sides directly would produce $a(\eta)p_{\mathrm{ref}}$, which would represent the wrong machine sector.
 
-The blade fit and automatic passage placement are performed once. Subsequent sections apply Equation (19), reconstruct their passage through Equations (20)–(21), and check containment. The source does not repeat the original fit or centering search at every span.
+The blade fit and curvilinear periodic spline are built once at reference span (jointly span-aware when $a(\eta) \neq 1$). Subsequent sections apply Equation (19), reconstruct their passage through Equations (20)–(21), and check containment. The source does not repeat the original fit or periodic solve at every span.
 
 The reference leading edge has $m'=0$. After scaling, its trailing edge has $m'=c'(\eta)$, so the prescribed meridional leading- and trailing-edge stations are respected. For a general curved channel, equal normalized conformal distance $m'/c'$ need not correspond to equal wall parameter $u$ across span.
 

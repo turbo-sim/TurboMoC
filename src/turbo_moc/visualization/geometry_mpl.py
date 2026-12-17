@@ -13,22 +13,23 @@ def plot_flow_domain(ax, domain):
     for key, color in (("inlet", "tab:green"), ("outlet", "tab:orange")):
         ax.plot(*domain[key].T, color=color, lw=2, label=key.capitalize())
     if "blade_reference" in domain:
-        references = (("blade_reference", "tab:red", "Blade midline reference"),)
+        ax.plot(*domain["blade_reference"].T, color="tab:red", ls="--", lw=1.5,
+                label="Curvilinear periodic reference")
+        start_pt = domain["blade_reference"][0]
     else:
-        references = (
+        for key, color, label in (
             ("convergent", "tab:red", "Integrated convergent reference"),
             ("divergent", "tab:blue", "MoC axis direction"),
-        )
-    for key, color, label in (
-        *references,
-        ("inlet_extension", "0.4", "Cubic B-spline extensions"),
-        ("outlet_extension", "0.4", None),
-    ):
-        ax.plot(*domain[key].T, color=color, ls="--", lw=1.5, label=label)
+        ):
+            if key in domain:
+                ax.plot(*domain[key].T, color=color, ls="--", lw=1.5, label=label)
+        start_pt = domain["convergent"][0]
+    for key, label in (("inlet_extension", "Passage extensions"), ("outlet_extension", None)):
+        ax.plot(*domain[key].T, color="0.4", ls="--", lw=1.5, label=label)
     for key in ("inlet_control_points", "outlet_control_points"):
         ax.plot(*domain[key].T, ":o", color="0.6", ms=4,
                 label="Extension control polygon" if key.startswith("inlet") else None)
-    ax.plot(*domain[references[0][0]][0], "o", color="tab:red", ms=5, label="Reference start")
+    ax.plot(*start_pt, "o", color="tab:red", ms=5, label="Reference start")
 
 
 def plot_construction(blade, curves, *, figure_size=(14, 8)):
@@ -70,8 +71,9 @@ def draw_domain(blade, curves, ax):
     plot_flow_domain(ax, curves)
     report = assess_clearance(blade, curves, clearance_samples=400)
     status = "" if report["contained"] else "\nBlade crosses a periodic boundary"
+    method = curves.get("periodic_method", "curvature")
     ax.set_title(
-        f"Smooth passage ({curves['domain_shift_mode']}); shift = {curves['shift_mm']:+.2f} mm\n"
+        f"Curvilinear periodic passage ({method})\n"
         f"Clearance left/right: {report['left_clearance']:.2f} / {report['right_clearance']:.2f} mm{status}",
         color="black" if report["contained"] else "tab:red", fontsize=10,
     )

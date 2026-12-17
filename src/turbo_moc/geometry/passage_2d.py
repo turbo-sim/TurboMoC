@@ -12,9 +12,13 @@ The joins are tangent-continuous (G1); curvature continuity is not imposed.
 """
 
 import numpy as np
-from scipy.interpolate import BSpline, make_interp_spline
-from scipy.optimize import minimize_scalar
+from scipy.interpolate import BSpline
 
+from turbo_moc.geometry.periodic_boundaries import (
+    PERIODIC_METHODS,
+    build_curvilinear_flow_domain,
+    validate_periodic_method,
+)
 from turbo_moc.geometry.stator_blade import parametrize_stator
 from ..visualization.geometry_mpl import draw_domain, plot_construction, plot_flow_domain
 
@@ -33,13 +37,11 @@ DEFAULTS = {
     "outlet_blade_tangent": 0.35,
     "outlet_axial_tangent": 0.35,
     "num_points": 200,
-    "reference_line": "construction",
 }
-REFERENCE_LINES = ("construction", "midline")
 
 
 def validate_flow_domain_settings(settings):
-    """Validate extension types, reference line, dimensionless handles, and sampling resolution."""
+    """Validate extension types, dimensionless handles, and sampling resolution."""
     options = DEFAULTS | settings
     unknown = set(settings) - set(DEFAULTS)
     if unknown:
@@ -47,9 +49,7 @@ def validate_flow_domain_settings(settings):
     for side in ("inlet", "outlet"):
         if options[f"{side}_extension_type"] not in ("bspline", "straight"):
             raise ValueError(f"flow_domain.{side}_extension_type must be bspline or straight.")
-    if options["reference_line"] not in REFERENCE_LINES:
-        raise ValueError("flow_domain.reference_line must be construction or midline.")
-    for key in DEFAULTS.keys() - {"num_points", "inlet_extension_type", "outlet_extension_type", "reference_line"}:
+    for key in DEFAULTS.keys() - {"num_points", "inlet_extension_type", "outlet_extension_type"}:
         value = options[key]
         if not np.isfinite(value) or not 0 < value < 1:
             raise ValueError(f"passage.smooth.{key} must be in (0, 1).")
@@ -67,43 +67,10 @@ def metal_direction(angle):
     return np.array([np.sin(beta), -np.cos(beta)])
 
 
-def validate_domain_shift(mode, shift):
-    """Manual shift is a signed fraction of pitch; auto ignores its value."""
-    if mode not in ("manual", "auto"):
-        raise ValueError("passage.domain_shift_mode must be 'manual' or 'auto'.")
-    if isinstance(shift, bool) or not isinstance(shift, (int, float)) or not np.isfinite(shift):
-        raise ValueError("passage.domain_shift must be a finite number (fraction of pitch).")
-
-
 # =============================================================================
-# 2. Passage splines and rigid translation
+# 2. Passage extension splines and curvilinear periodic domain construction
 # Build the reference curve first; periodic sides are separated by one pitch.
 # =============================================================================
-
-
-def apply_domain_shift(blade, domain, domain_shift):
-    """Set an absolute manual shift without accumulating slider movements.
-
-    Returns a new dictionary; the input arrays and splines remain unchanged.
-    Use this function on a cached domain for inexpensive GUI slider updates.
-    """
-    validate_domain_shift("manual", domain_shift)
-    previous = domain.get("domain_shift", 0.)
-    delta = (domain_shift - previous) * blade["pitch"]
-    result = dict(domain)
-    for name in ("passage_reference", "periodic_left", "periodic_right", "inlet", "outlet",
-                 "convergent", "divergent", "inlet_extension", "outlet_extension",
-                 "inlet_control_points", "outlet_control_points", "blade_reference", "blade_reference_guides"):
-        if name in domain:
-            result[name] = domain[name] + [delta, 0.]
-    for name in ("inlet_spline", "convergent_spline", "outlet_spline", "blade_reference_spline"):
-        if name in domain:
-            spline = domain[name]
-            result[name] = BSpline(spline.t.copy(), spline.c + [delta, 0.], spline.k)
-    result.pop("optimizer_success", None)
-    result.update(domain_shift_mode="manual", domain_shift=float(domain_shift),
-                  shift_mm=float(domain_shift * blade["pitch"]))
-    return result
 
 
 def cubic_blend(start, end, tangent_start, tangent_end,
@@ -157,177 +124,33 @@ def extension_curve(start, end, tangent_start, tangent_end,
     return spline(np.linspace(0, 1, num_points)), controls, spline
 
 
-def blade_reference_camberline(blade, wall, num_points=200):
-    """Return convergent and divergent references anchored at the fitted LE.
+def generate_flow_domain(
+    blade,
+    wall=None,
+    *,
+    inlet_chords,
+    outlet_chords,
+    smooth=None,
+    periodic_method="curvature",
+    section_scales=None,
+    max_inlet_lead_mm=None,
+):
+    """Build intrinsically centered curvilinear periodic boundaries and flat caps.
 
-    Integrate d(eta)/d(xi)=tan(beta(xi)), with beta linear from inlet to
-    throat, exactly rather than reusing the sparsely sampled suction side.
-    The MoC symmetry axis is straight and rotated by the outlet metal angle.
-    After anchoring at the fitted LE, continue this direction to the blade's
-    downstream axial extremum, so the exit blend begins beyond the blade.
+    Delegates to :func:`build_curvilinear_flow_domain` using either the
+    curvature-optimized corridor (``"curvature"``, default) or the closed-form
+    Euclidean medial spline (``"euclidean"``). ``wall`` is retained as an
+    optional unused parameter for caller compatibility.
     """
-    contour = np.column_stack((blade["blade_curve"]["x"], blade["blade_curve"]["y"]))
-    leading_edge = contour[np.argmax(contour[:, 1])].copy()
-    beta_in, beta_out = np.deg2rad([blade["metal_angle_in"], blade["metal_angle_out"]])
-    metal_direction(blade["metal_angle_in"])
-    direction_out = metal_direction(blade["metal_angle_out"])
-    length = blade["axial_chord_convergent"]
-    divergent_length = np.ptp(np.asarray(wall["x"], float)) * 1000
-    if not np.isfinite([length, divergent_length]).all() or min(length, divergent_length) <= 0:
-        raise ValueError("Convergent and MoC divergent lengths must be finite and positive.")
-    xi = np.linspace(0, length, num_points)
-    rate = (beta_out - beta_in) / length
-    if abs(beta_out - beta_in) < 1e-10:
-        eta = xi * np.tan(beta_in)
-    else:
-        eta = (np.log(np.cos(beta_in)) - np.log(np.cos(beta_in + rate * xi))) / rate
-    convergent = leading_edge + np.column_stack((eta, -xi))
-    trailing = np.column_stack((blade["trailing_edge"]["x"], blade["trailing_edge"]["y"]))
-    trailing_y = min(contour[:, 1].min(), trailing[:, 1].min())
-    divergent_length = (convergent[-1, 1] - trailing_y) / (-direction_out[1])
-    if divergent_length <= 0:
-        raise ValueError("Blade trailing edge must be downstream of the convergent reference.")
-    divergent = convergent[-1] + np.linspace(0, divergent_length, num_points)[:, None] * direction_out
-    return convergent, divergent
-
-
-def generate_flow_domain(blade, wall, *, inlet_chords, outlet_chords, smooth=None,
-                         domain_shift_mode="manual", domain_shift=0.):
-    """Build the extended reference, +/- half-pitch periodics, and flat caps.
-
-    ``smooth.reference_line`` selects the reference: "construction" (default)
-    integrates the metal-angle law and continues the MoC axis; "midline" fits
-    a cubic through the blade's 10/50/90% chord midpoints. Cap axial positions
-    use the contour extrema and nominal axial chord.
-    Smooth far-field pitchwise positions assume half of each
-    extension's axial travel occurs at the blade angle; straight extensions
-    continue the blade tangent for the full travel. Handle lengths are
-    proportions of the respective extension's axial length, not its arc length.
-    """
-    validate_domain_shift(domain_shift_mode, domain_shift)
-    options = validate_flow_domain_settings(smooth or {})
-    if not np.isfinite([inlet_chords, outlet_chords, blade["pitch"]]).all() or min(
-            inlet_chords, outlet_chords, blade["pitch"]) <= 0:
-        raise ValueError("Passage extents and pitch must be finite and positive.")
-    if options["reference_line"] == "midline":
-        domain = _midline_domain(blade, inlet_chords, outlet_chords, options)
-    else:
-        domain = _construction_domain(blade, wall, inlet_chords, outlet_chords, options)
-    if domain_shift_mode != "auto":
-        return apply_domain_shift(blade, domain, domain_shift)
-    try:
-        centered = auto_center_flow_domain(blade, domain)
-        if assess_clearance(blade, centered)["contained"]:
-            return centered
-    except ValueError:
-        pass
-    return midline_flow_domain(blade, inlet_chords, outlet_chords, smooth or {})
-
-
-def _midline_domain(blade, inlet_chords, outlet_chords, options):
-    """Reference through the blade's slice midpoints, with the same smooth caps.
-
-    Uses the rotor's one-cubic construction, so the reference follows the fitted
-    blade instead of the MoC construction line. Its endpoints sit on the 10% and
-    90% chord guides; the extensions join there with the metal-angle tangents.
-    """
-    from turbo_moc.geometry.rotor_blade import _bezier_reference
-
-    count = options["num_points"]
-    contour = blade_contour(blade)
-    middle, middle_spline, guides = _bezier_reference(
-        contour, blade["metal_angle_in"], blade["metal_angle_out"], count)
-    chord = blade["axial_chord_convergent"] + blade["axial_chord_divergent"]
-    inlet_y = contour[:, 1].max() + inlet_chords * chord
-    outlet_y = contour[:, 1].min() - outlet_chords * chord
-    upstream = inlet_y - middle[0, 1]
-    downstream = middle[-1, 1] - outlet_y
-    if min(upstream, downstream) <= 0:
-        raise ValueError("Inlet/outlet caps must lie beyond the reference camberline.")
-    beta_in, beta_out = blade["metal_angle_in"], blade["metal_angle_out"]
-    axial = np.array([0., -1.])
-    inlet_point = middle[0] + [-0.5 * upstream * np.tan(np.deg2rad(beta_in)), upstream]
-    outlet_point = middle[-1] + [0.5 * downstream * np.tan(np.deg2rad(beta_out)), -downstream]
-    inlet, inlet_cp, inlet_spline = extension_curve(
-        inlet_point, middle[0], axial, metal_direction(beta_in),
-        upstream * options["inlet_axial_tangent"], upstream * options["inlet_blade_tangent"], count,
-        kind=options["inlet_extension_type"], side="inlet")
-    outlet, outlet_cp, outlet_spline = extension_curve(
-        middle[-1], outlet_point, metal_direction(beta_out), axial,
-        downstream * options["outlet_blade_tangent"], downstream * options["outlet_axial_tangent"], count,
-        kind=options["outlet_extension_type"], side="outlet")
-    reference = np.vstack((inlet, middle[1:], outlet[1:]))
-    return _domain(reference, blade["pitch"]) | {
-        "blade_reference": middle, "blade_reference_spline": middle_spline,
-        "blade_reference_guides": guides,
-        "inlet_extension": inlet, "outlet_extension": outlet,
-        "inlet_control_points": inlet_cp, "outlet_control_points": outlet_cp,
-        "inlet_spline": inlet_spline, "outlet_spline": outlet_spline,
-        "reference_spline_names": ["inlet_spline", "blade_reference_spline", "outlet_spline"],
-        "reference_sample_counts": [count, count, count],
-    }
-
-
-def _construction_domain(blade, wall, inlet_chords, outlet_chords, options):
-    """Reference from the integrated convergent law and the straight MoC axis."""
-    count = options["num_points"]
-    convergent, divergent = blade_reference_camberline(blade, wall, count)
-    # A cubic interpolant represents the integrated reference in CAD, with
-    # exact metal-angle endpoint tangents. The plotting samples lie on it.
-    length = blade["axial_chord_convergent"]
-    convergent_spline = make_interp_spline(
-        np.linspace(0, 1, count), convergent, k=3,
-        bc_type=([(1, [length * np.tan(np.deg2rad(blade["metal_angle_in"])), -length])],
-                 [(1, [length * np.tan(np.deg2rad(blade["metal_angle_out"])), -length])]),
+    return build_curvilinear_flow_domain(
+        blade,
+        inlet_chords=inlet_chords,
+        outlet_chords=outlet_chords,
+        smooth=smooth,
+        periodic_method=periodic_method,
+        section_scales=section_scales,
+        max_inlet_lead_mm=max_inlet_lead_mm,
     )
-    contour = np.concatenate([np.column_stack((blade[key]["x"], blade[key]["y"]))
-                              for key in ("blade_curve", "trailing_edge")])
-    chord = blade["axial_chord_convergent"] + blade["axial_chord_divergent"]
-    inlet_y = contour[:, 1].max() + inlet_chords * chord
-    outlet_y = contour[:, 1].min() - outlet_chords * chord
-    upstream = inlet_y - convergent[0, 1]
-    downstream = divergent[-1, 1] - outlet_y
-    if min(upstream, downstream) <= 0:
-        raise ValueError("Inlet/outlet caps must lie beyond the reference camberline.")
-    direction_in = metal_direction(blade["metal_angle_in"])
-    direction_out = metal_direction(blade["metal_angle_out"])
-    axial = np.array([0., -1.])
-    inlet_point = convergent[0] + [-0.5 * upstream * np.tan(np.deg2rad(blade["metal_angle_in"])), upstream]
-    outlet_point = divergent[-1] + [0.5 * downstream * np.tan(np.deg2rad(blade["metal_angle_out"])), -downstream]
-    inlet, inlet_cp, inlet_spline = extension_curve(
-        inlet_point, convergent[0], axial, direction_in,
-        upstream * options["inlet_axial_tangent"],
-        upstream * options["inlet_blade_tangent"], count,
-        kind=options["inlet_extension_type"], side="inlet")
-    outlet, outlet_cp, outlet_spline = extension_curve(
-        divergent[-1], outlet_point, direction_out, axial,
-        downstream * options["outlet_blade_tangent"],
-        downstream * options["outlet_axial_tangent"], count,
-        kind=options["outlet_extension_type"], side="outlet")
-    reference = np.vstack((inlet, convergent[1:], divergent[1:], outlet[1:]))
-    return _domain(reference, blade["pitch"]) | {
-        "convergent": convergent, "divergent": divergent,
-        "inlet_extension": inlet, "outlet_extension": outlet,
-        "inlet_control_points": inlet_cp, "outlet_control_points": outlet_cp,
-        "inlet_spline": inlet_spline, "outlet_spline": outlet_spline,
-        "convergent_spline": convergent_spline,
-    }
-
-
-def midline_flow_domain(blade, inlet_chords, outlet_chords, smooth):
-    """Passage on the blade's own midline, for staggers the camberline passage cannot contain.
-
-    At high exit angles the thin divergent blade runs nearly tangential and wanders off the
-    straight MoC-axis reference by more than half a pitch. The rotor's construction, a smooth
-    reference through the blade's slice midpoints with the metal angles at its ends, follows
-    the blade instead, and the half-pitch periodics then run along the flow channels.
-    """
-    from turbo_moc.geometry.rotor_blade import _flow_domain
-    settings = dict(smooth, inlet_chords=inlet_chords, outlet_chords=outlet_chords, domain_shift_mode="auto")
-    domain = _flow_domain(blade, settings)
-    if not assess_clearance(blade, domain)["contained"]:
-        raise ValueError("No passage contains the blade: reduce the blade count or the exit angle.")
-    return domain
 
 
 # =============================================================================
@@ -434,43 +257,6 @@ def assess_clearance(blade, domain, *, clearance_samples=600,
     return result
 
 
-def auto_center_flow_domain(blade, baseline, *, max_shift_pitch=0.5, shift_tolerance=0.001,
-                            clearance_samples=200):
-    """Maximize the smaller Euclidean gap with one rigid x translation.
-
-    max_shift_pitch bounds ``|shift| / pitch``. shift_tolerance is in mm.
-    A coarse search brackets a local bounded solve; it is not a global proof.
-    """
-    _positive(max_shift_pitch, "max_shift_pitch")
-    _positive(shift_tolerance, "shift_tolerance")
-    _count(clearance_samples, "clearance_samples")
-    baseline = apply_domain_shift(blade, baseline, 0.)
-    contour = blade_contour(blade)
-    reference = np.asarray(baseline["passage_reference"])
-    pitch = blade["pitch"]
-    ref_x = np.interp(contour[:, 1], reference[::-1, 1], reference[::-1, 0])
-    lower = max(np.max(contour[:, 0] - ref_x - pitch / 2) + 1e-6, -max_shift_pitch * pitch)
-    upper = min(np.min(contour[:, 0] - ref_x + pitch / 2) - 1e-6, max_shift_pitch * pitch)
-    if lower >= upper:
-        raise ValueError("No rigid shift within the configured range contains the blade.")
-    boundary = resample_curve(reference, clearance_samples)
-
-    def score(shift):
-        return min(_pair_clearance(contour, boundary + [shift - pitch / 2, 0.])[0],
-                   _pair_clearance(contour, boundary + [shift + pitch / 2, 0.])[0])
-
-    grid = np.linspace(lower, upper, 31)
-    best = int(np.argmax([score(shift) for shift in grid]))
-    fit = minimize_scalar(lambda shift: -score(shift), method="bounded",
-                          bounds=(grid[max(0, best - 1)], grid[min(len(grid) - 1, best + 1)]),
-                          options={"xatol": shift_tolerance})
-    candidates = [grid[best], fit.x]
-    if lower <= 0 <= upper:
-        candidates.append(0.)
-    shift = max(candidates, key=score)
-    result = apply_domain_shift(blade, baseline, shift / pitch)
-    result.update(domain_shift_mode="auto", optimizer_success=bool(fit.success))
-    return result
 # =============================================================================
 # 4. Blade and passage assembly
 # Regenerate the fitted blade and construction curves from a nozzle solution.
@@ -490,10 +276,12 @@ def build_geometry(nozzle, config):
     blade = parametrize_stator(wall["x"], wall["y"], **config["blade"])
     passage = config["passage"]
     flow_domain = generate_flow_domain(
-        blade, wall, inlet_chords=passage["inlet_chords"],
-        outlet_chords=passage["outlet_chords"], smooth=passage.get("smooth", {}),
-        domain_shift_mode=passage.get("domain_shift_mode", "manual"),
-        domain_shift=passage.get("domain_shift", 0.),
+        blade,
+        wall,
+        inlet_chords=passage["inlet_chords"],
+        outlet_chords=passage["outlet_chords"],
+        smooth=passage.get("smooth", {}),
+        periodic_method=passage.get("periodic_method", "curvature"),
     )
 
     # The full parametrization concatenates the integrated convergent curve,

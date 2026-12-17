@@ -47,13 +47,13 @@ the current interface. The rotor provider uses the existing vortex-flow method;
 the earlier planning-only `conventional` value migrates to `vortex` when loading
 an old placeholder. It is not exposed as an alternative rotor solver.
 
-Rotor periodic boundaries use one cubic Bezier reference guided by blade
-midpoints at 10%, 50% and 90% of the streamwise chord. Endpoint handles follow
-the relative inlet/outlet angles, with conservative handles when the direct
-two-handle solve would fold the curve. The existing extension settings and
-clearance-maximizing tangential shift remain in use; no additional YAML fields
-are needed. The [construction example](../../../examples/moc_design/rotor_flow_domain_construction.py)
-plots the package geometry, its control points and extension joins.
+Both stator and rotor rows share the curvilinear periodic boundary builder
+(`flow_domain.periodic_method`: `curvature` default or `euclidean`). A single
+$C^2$ cubic B-spline follows the channel between neighboring blades with exact
+inlet/outlet tangents, eliminating the former rigid pitchwise shift search;
+legacy `domain_shift_mode` / `domain_shift_value` keys are migrated with a
+warning. The [construction example](../../../examples/moc_design/rotor_flow_domain_construction.py)
+plots the package geometry, its periodic spline, and extension joins.
 
 Stator rows can select the same midline reference with
 `flow_domain.reference_line: midline` (default `construction`). The GUI exposes

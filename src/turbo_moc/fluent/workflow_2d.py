@@ -451,13 +451,14 @@ def main(config_file):
         blade, curves = build_geometry(nozzle, config)
         if not geo.assess_clearance(blade, curves)["contained"]:
             raise ValueError("Cannot mesh: a periodic boundary intersects the blade.")
+        cl = geo.assess_clearance(blade, curves)
         log_summary(
             logger,
             "Geometry",
             {
                 "Stator pitch": f"{blade['pitch']:.4f} mm",
-                "Domain shift method": curves["domain_shift_mode"],
-                "Domain shift": f"{curves['shift_mm']:+.4f} mm ({curves['domain_shift']:+.5f} pitch)",
+                "Periodic boundary method": curves.get("periodic_method", "curvature"),
+                "Periodic clearance": f"{cl['minimum_clearance']:.4f} mm (L={cl['left_clearance']:.4f}, R={cl['right_clearance']:.4f})",
             },
         )
         figure_options = workflow["geometry_figure"]

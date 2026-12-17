@@ -95,17 +95,15 @@ def build_linear_section(nozzle, config, template):
         raise ValueError("The blade reference axial extent must be finite and positive.")
     scale = dimensions["meridional_chord"] / reference_extent
     passage = config["passage"]
-    domain = planar.generate_flow_domain(
-        template,
+    blade = scale_blade(template, scale, origin)
+    curves = planar.generate_flow_domain(
+        blade,
         nozzle["wall_final"],
         inlet_chords=passage["inlet_chords"],
         outlet_chords=passage["outlet_chords"],
         smooth=passage.get("smooth", {}),
-        domain_shift_mode=passage.get("domain_shift_mode", "auto"),
-        domain_shift=passage.get("domain_shift", 0),
+        periodic_method=passage.get("periodic_method", "curvature"),
     )
-    blade = scale_blade(template, scale, origin)
-    curves = scale_flow_domain(domain, scale, origin)
     curves["blade_curve"] = planar.xy(blade["blade_curve"])
     curves["trailing_edge"] = planar.xy(blade["trailing_edge"])
     mapping = LinearCascadeMapping(LinearCascadeDefinition(
