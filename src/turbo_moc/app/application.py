@@ -301,6 +301,7 @@ def controls(value, prefix, row_id, *, hidden_paths=()):
                 options=[
                     {"label": "Curvature-optimized corridor", "value": "curvature"},
                     {"label": "Euclidean medial spline", "value": "euclidean"},
+                    {"label": "Curvature corridor, blade-containment checked", "value": "containment"},
                 ],
                 value=item,
                 clearable=False,

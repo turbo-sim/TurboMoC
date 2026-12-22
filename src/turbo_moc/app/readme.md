@@ -48,7 +48,11 @@ the earlier planning-only `conventional` value migrates to `vortex` when loading
 an old placeholder. It is not exposed as an alternative rotor solver.
 
 Both stator and rotor rows share the curvilinear periodic boundary builder
-(`flow_domain.periodic_method`: `curvature` default or `euclidean`). A single
+(`flow_domain.periodic_method`: `curvature` default, `euclidean`, or the opt-in
+`containment`). `containment` returns the `curvature` reference unless a blade point
+would cross a periodic boundary or a boundary is closer than 1 mm; then it projects the
+reference into the feasible band (2 mm clearance target when possible) so the blade stays
+inside its passage at every span. A single
 $C^2$ cubic B-spline follows the channel between neighboring blades with exact
 inlet/outlet tangents, eliminating the former rigid pitchwise shift search;
 legacy `domain_shift_mode` / `domain_shift_value` keys are migrated with a

@@ -11,6 +11,11 @@ Implements a 2-stage purely geometric pipeline shared by stators and rotors:
     ``-softmin(d_0, d_1) + w_kappa * int kappa(s)^2 ds``. When ``section_scales``
     varies across span (e.g. annular hub/midspan/shroud), clearance is optimized
     jointly across all supplied scales so every spanwise section stays centered.
+  - ``containment`` (opt-in): the ``curvature`` reference, unless a solid point of
+    the blade lies beyond a periodic boundary or a boundary is closer than
+    ``CONTAINMENT_CLEARANCE_MM``. Then the reference is projected into the feasible
+    horizontal band and refit with the same end constraints; the contained candidate
+    with the larger clearance is kept.
 
 Outputs turbo_moc's 3-segment CAD contract:
   ``reference_spline_names = ["inlet_spline", "blade_reference_spline", "outlet_spline"]``
@@ -25,7 +30,7 @@ from scipy.interpolate import BSpline
 from scipy.optimize import minimize
 from scipy.spatial import cKDTree
 
-PERIODIC_METHODS = ("curvature", "euclidean")
+PERIODIC_METHODS = ("curvature", "euclidean", "containment")
 
 
 def validate_periodic_method(method: str) -> str:
@@ -546,6 +551,160 @@ def _optimize_corridor_3d(
     return BSpline(knots, np.column_stack((cx_opt, cy)), k)
 
 
+CONTAINMENT_CLEARANCE_MM = 1.0
+CONTAINMENT_TARGET_MM = 2.0
+CONTAINMENT_SMOOTHING = 1.0
+CONTAINMENT_SLOPE_LIMIT = 4.0
+
+
+def _scale_set(section_scales):
+    """Distinct conformal section scales; a single unit scale for planar passages."""
+    if not section_scales:
+        return (1.0,)
+    return tuple(sorted({round(float(s), 9) for s in section_scales}))
+
+
+def _reference_quality(spline, raw_contour, pitch, scales):
+    """Worst containment and Euclidean clearance (mm) of the blade over all section scales.
+
+    Containment is positive when every solid point lies strictly between both periodic
+    boundaries. Clearance is the smallest Euclidean distance from the solid to either boundary.
+    A section of scale s is the mid-span blade and reference multiplied by s, with the pitch
+    unchanged, so each quantity is evaluated in mid-span units and multiplied by s.
+    """
+    from . import passage_2d as planar
+
+    reference = spline(np.linspace(0.0, 1.0, 800))
+    reference = reference[np.argsort(reference[:, 1])]
+    solid = np.vstack((raw_contour, planar.resample_curve(raw_contour, 600)))
+    containment, clearance = np.inf, np.inf
+    for scale in scales:
+        half = pitch / (2.0 * scale)
+        centre = np.interp(solid[:, 1], reference[:, 1], reference[:, 0])
+        containment = min(containment, scale * float(np.min(half - np.abs(solid[:, 0] - centre))))
+        gap = min(
+            float(planar.point_segment_distances(solid, reference + offset)[0].min())
+            for offset in (np.array([-half, 0.0]), np.array([half, 0.0]))
+        )
+        clearance = min(clearance, scale * gap)
+    return containment, clearance
+
+
+def _containment_band(raw_contour, heights, half, margin):
+    """Horizontal band (lo, hi) keeping the reference clear of the blade at each height.
+
+    ``margin`` is the required horizontal clearance at each of ``heights``. Outside the blade's
+    height range the band is unbounded. The blade extent is also taken at the contour vertex
+    heights, where it is exact, not only on the sampled heights.
+    """
+    order = np.argsort(heights)
+    vertex_heights = np.unique(raw_contour[:, 1])
+    grid = np.unique(np.concatenate((
+        vertex_heights, 0.5 * (vertex_heights[1:] + vertex_heights[:-1]), heights,
+    )))
+    x_min, x_max = _blade_x_bounds_at_y(raw_contour, grid)
+    inside = np.isfinite(x_min) & np.isfinite(x_max)
+    clearance = np.interp(grid, heights[order], margin[order])
+    lo_grid = x_max - half + clearance
+    hi_grid = x_min + half - clearance
+    lo = np.interp(heights, grid[inside], lo_grid[inside], left=-np.inf, right=-np.inf)
+    hi = np.interp(heights, grid[inside], hi_grid[inside], left=np.inf, right=np.inf)
+    return lo, hi
+
+
+def _project_reference(st, target, lo, hi):
+    """Closest x(u) to ``target`` that keeps ``lo <= x(y) <= hi`` at the sampled heights.
+
+    Minimizes the stage-1 least-squares objective subject to the stage-1 end constraints (exact
+    end tangents, zero end curvature) as equalities and the band as inequalities (SLSQP). The
+    band edges have sharp features at the blade's leading and trailing edges that a clipped
+    least-squares refit cannot follow, so the band is enforced inside the optimization.
+    """
+    from scipy.optimize import minimize
+
+    B, B2 = st["B"], st["B2"]
+    n_eval, n_ctrl = B.shape
+    equality = np.zeros((4, n_ctrl))
+    equality[0, 0], equality[0, 1] = -1.0, 1.0
+    equality[1] = st["d2_start_row"]
+    equality[2, -2], equality[2, -1] = -1.0, 1.0
+    equality[3] = st["d2_end_row"]
+    rhs = np.array([st["dc_start"], 0.0, st["dc_end"], 0.0])
+    H = (B.T @ B) / n_eval + CONTAINMENT_SMOOTHING * (B2.T @ B2) / n_eval / st["span_y"] ** 2
+    g = (B.T @ target) / n_eval
+
+    kkt = np.block([[H, equality.T], [equality, np.zeros((4, 4))]])
+    x0 = np.linalg.solve(kkt, np.concatenate([g, rhs]))[:n_ctrl]
+
+    lower, upper = np.isfinite(lo), np.isfinite(hi)
+    jac = np.vstack((B[lower], -B[upper]))
+
+    def clearance_of(x):
+        values = B @ x
+        return np.concatenate((values[lower] - lo[lower], hi[upper] - values[upper]))
+
+    result = minimize(
+        lambda x: float(x @ H @ x - 2.0 * g @ x),
+        x0,
+        jac=lambda x: 2.0 * (H @ x - g),
+        method="SLSQP",
+        constraints=[
+            {"type": "eq", "fun": lambda x: equality @ x - rhs, "jac": lambda x: equality},
+            {"type": "ineq", "fun": clearance_of, "jac": lambda x: jac},
+        ],
+        options={"maxiter": 500, "ftol": 1e-12},
+    )
+    return result.x
+
+
+def _contained_reference(st, spline, raw_contour, pitch, section_scales):
+    """Return the curvature reference, or a contained candidate with more clearance when needed.
+
+    The curvature reference is kept unchanged whenever it contains every solid point with at
+    least CONTAINMENT_CLEARANCE_MM to each boundary. Otherwise the closest reference that stays
+    inside a feasible band is projected for each clearance target of CONTAINMENT_TARGET_MM
+    then CONTAINMENT_CLEARANCE_MM, and the contained candidate with the largest clearance is
+    returned. Bands use the local boundary slope, so the clearance is measured perpendicular to
+    the boundary.
+    """
+    scales = _scale_set(section_scales)
+    s_max = max(scales)
+    span_scales = np.linspace(scales[0], scales[-1], 5) if len(scales) > 1 else scales
+    containment, clearance = _reference_quality(spline, raw_contour, pitch, span_scales)
+    if containment > 0 and clearance >= CONTAINMENT_CLEARANCE_MM:
+        return spline
+    half = pitch / (2.0 * s_max)
+    slope = (st["B1"] @ spline.c[:, 0]) / (st["B1"] @ st["cy"])
+    slanted = np.minimum(np.sqrt(1.0 + slope ** 2), CONTAINMENT_SLOPE_LIMIT)
+    best, best_clearance = (spline, clearance) if containment > 0 else (None, -np.inf)
+    for target, factor in ((CONTAINMENT_TARGET_MM, slanted),
+                           (CONTAINMENT_CLEARANCE_MM, slanted),
+                           (CONTAINMENT_CLEARANCE_MM, np.ones_like(slanted))):
+        lo, hi = _containment_band(raw_contour, st["y_eval"], half,
+                                   target / s_max * factor)
+        if np.any(lo > hi):
+            continue
+        cx = _project_reference(st, st["B"] @ spline.c[:, 0], lo, hi)
+        candidate = BSpline(st["knots"], np.column_stack((cx, st["cy"])), st["k"])
+        candidate_containment, candidate_clearance = _reference_quality(
+            candidate, raw_contour, pitch, span_scales)
+        if candidate_containment > 0 and candidate_clearance > best_clearance:
+            best, best_clearance = candidate, candidate_clearance
+    if best is None:
+        raise ValueError(
+            "No periodic passage contains the blade: at some span height the blade is wider "
+            "than the pitch, or the boundaries cannot be placed clear of it. Reduce the "
+            "control-point displacements or the blade count."
+        )
+    if best_clearance < CONTAINMENT_CLEARANCE_MM:
+        print(
+            f"Warning: periodic containment reached {best_clearance:.3f} mm clearance, below the "
+            f"{CONTAINMENT_CLEARANCE_MM:.1f} mm target. The blade is contained but close to a "
+            "periodic boundary."
+        )
+    return best
+
+
 def build_curvilinear_flow_domain(
     blade: dict,
     *,
@@ -569,10 +728,14 @@ def build_curvilinear_flow_domain(
         Upstream/downstream cap extents as multiples of blade axial chord.
     smooth : dict, optional
         Validated flow-domain extension & sampling settings (``DEFAULTS`` in ``passage_2d``).
-    periodic_method : {"curvature", "euclidean"}, default "curvature"
+    periodic_method : {"curvature", "euclidean", "containment"}, default "curvature"
         ``"euclidean"`` fits a closed-form Euclidean medial B-spline;
         ``"curvature"`` polishes it for maximum wall clearance and minimum curvature
         (automatically span-aware when ``section_scales`` spans multiple scales).
+        ``"containment"`` returns the ``"curvature"`` reference unless a blade point
+        crosses a periodic boundary or a boundary is closer than
+        ``CONTAINMENT_CLEARANCE_MM``; it then projects the reference into the feasible
+        band, so the blade stays inside its passage at every span.
     section_scales : tuple of float, optional
         Conformal section scales across span (e.g. hub, midspan, shroud). When
         provided with spread ``> 1e-4`` and ``periodic_method == "curvature"``,
@@ -629,6 +792,8 @@ def build_curvilinear_flow_domain(
             uniq_scales = tuple(sorted({round(float(s), 6) for s in section_scales}))
             if len(uniq_scales) > 1 and (max(uniq_scales) - min(uniq_scales)) > 1e-4:
                 middle_spline = _optimize_corridor_3d(st, middle_spline, c0_sub, pitch, uniq_scales)
+        if periodic_method == "containment":
+            middle_spline = _contained_reference(st, middle_spline, raw_contour, pitch, section_scales)
 
     # Normalize knot domain to [0, 1] and assemble exact G1 inlet/outlet extensions
     num_points = int(options["num_points"])

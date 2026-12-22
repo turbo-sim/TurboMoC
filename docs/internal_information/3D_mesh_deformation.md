@@ -174,7 +174,7 @@ All three methods factor their operator once at the reference span and reuse it 
 
 ## One-time curvilinear passage construction
 
-The blade fit and curvilinear periodic centerline $\mathbf c_{\rm ref}$ (`periodic_method`: `curvature` or `euclidean`) are computed once at reference span — jointly span-aware across `(hub, midspan, tip)` when $a(\eta) \neq 1$. Across span,
+The blade fit and curvilinear periodic centerline $\mathbf c_{\rm ref}$ (`periodic_method`: `curvature`, `euclidean`, or `containment`) are computed once at reference span — jointly span-aware across `(hub, midspan, tip)` when $a(\eta) \neq 1$. Across span,
 
 $$
 \mathbf c_\eta=a(\eta)\mathbf c_{\rm ref},

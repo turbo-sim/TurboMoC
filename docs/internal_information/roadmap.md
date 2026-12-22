@@ -112,7 +112,7 @@ cells alone do not establish acceptable CFD quality. Small gaps and thick
 inflation stacks still require user tuning; the app does not silently reduce
 the requested layer thickness. See the updated [deformation note](deformation_note.md).
 
-Curvilinear periodic boundaries (`flow_domain.periodic_method`: `curvature` default or `euclidean`, span-aware across `hub/midspan/tip`) now replace the former rigid pitchwise `domain_shift_*` centering search across both stators and rotors. In 3D, `mesh.numerics.deformation_method` defaults to collar-stiffened P1 plane-strain elasticity with seamless periodic coupling and exact-CAD tangential wall sliding (`elastic`), with `rbf_tps` and legacy `harmonic` selectable in YAML and the GUI; 2D meshing couples wall spacing (`<= 2 * h_last`) and `inflation_front` convex expansion (`CORE_AREA_GROWTH = 1.12`) by default.
+Curvilinear periodic boundaries (`flow_domain.periodic_method`: `curvature` default, `euclidean`, or `containment`, span-aware across `hub/midspan/tip`) now replace the former rigid pitchwise `domain_shift_*` centering search across both stators and rotors. In 3D, `mesh.numerics.deformation_method` defaults to collar-stiffened P1 plane-strain elasticity with seamless periodic coupling and exact-CAD tangential wall sliding (`elastic`), with `rbf_tps` and legacy `harmonic` selectable in YAML and the GUI; 2D meshing couples wall spacing (`<= 2 * h_last`) and `inflation_front` convex expansion (`CORE_AREA_GROWTH = 1.12`) by default.
 
 ## 1. Coordinate model and scientific meaning
 
