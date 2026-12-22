@@ -1,8 +1,11 @@
 """Stator option blade_geometry.min_thickness_ratio: the subsonic body is at least ratio x TE thickness."""
+import warnings
+
 import numpy as np
 import pytest
 
-from turbo_moc.geometry.stator_blade import (convergent_thickness, editable_control_points,
+from turbo_moc.geometry.stator_blade import (MinThicknessFallbackWarning, convergent_thickness,
+                                             editable_control_points, enforce_min_thickness,
                                              parametrize_stator)
 
 
@@ -55,11 +58,26 @@ def test_user_edits_are_relative_to_the_thickened_baseline(small_design):
     assert np.count_nonzero(np.abs(delta).sum(axis=1) > 1e-12) == 1
 
 
-def test_unreachable_ratio_is_a_readable_error(small_design):
+def test_unreachable_ratio_falls_back_with_a_warning(small_design):
+    """Decision 2026-12-22: keep the 3D fallback (largest reachable ratio on the 0.1 grid), never silently."""
     nozzle, config = small_design
     wall = nozzle["wall_final"]
-    with pytest.raises(ValueError, match="cannot be reached|self-intersect"):
-        parametrize_stator(wall["x"], wall["y"], **_inputs(config, min_thickness_ratio=200.0))
+    with pytest.warns(MinThicknessFallbackWarning, match="200 cannot be reached"):
+        blade = parametrize_stator(wall["x"], wall["y"], **_inputs(config, min_thickness_ratio=200.0))
+    applied = blade["min_thickness_ratio_applied"]
+    assert 1.0 <= applied < 200.0
+    # the bisection result is the largest reachable ratio on the grid: one step up is unreachable
+    with pytest.raises(ValueError):
+        enforce_min_thickness(parametrize_stator(wall["x"], wall["y"], **_inputs(config)), round(applied + 0.1, 3))
+
+
+def test_reachable_ratio_gives_no_warning(small_design):
+    nozzle, config = small_design
+    wall = nozzle["wall_final"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", MinThicknessFallbackWarning)
+        blade = parametrize_stator(wall["x"], wall["y"], **_inputs(config, min_thickness_ratio=5.0))
+    assert blade["min_thickness_ratio_applied"] == 5.0
 
 
 def test_invalid_ratio(small_design):

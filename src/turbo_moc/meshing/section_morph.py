@@ -219,7 +219,16 @@ class SectionMorph:
         down = np.clip((m - max(m_te - (m_le - m_te), m_out)) / max(m_te - max(m_te - (m_le - m_te), m_out), 1e-9), 0, 1)
         weight = np.where(m > m_le, up, np.where(m < m_te, down, 1.0))
         shift = np.zeros_like(self.xy)
-        shift[nodes] = mean * weight[:, None]
+        if os.environ.get("TURBOMOC_INLET_SHIFT") == "1":
+            # Opt-in (2026-12-16): keep the tangential (x) periodic shift unfaded up to the axisymmetric inlet cap
+            # (still zero in y so the shared axial plane stays put). Fading x to zero at m_in pinned the inlet corners
+            # while the tangential cap-sliding solve pulled the adjacent cap node past the corner when the hub LE
+            # shifted >1.3 mm sideways (fin_sf_x70 centroid stacking).
+            shift[nodes, 0] = mean[:, 0] * np.where(m > m_le, 1.0, weight)
+            shift[nodes, 1] = mean[:, 1] * weight
+            shift[caps["inlet"], 0] = 0.5 * sum(np.interp(m_le, ms, ds[:, 0]) for ms, ds in sides)
+        else:
+            shift[nodes] = mean * weight[:, None]
         shift[np.concatenate(list(caps.values()))] *= [1.0, 0.0]  # Cap corners stay on their planes
         shift[section["slave"]] = shift[section["master"]]
         return shift

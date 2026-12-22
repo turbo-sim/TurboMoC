@@ -15,6 +15,8 @@ export_blade_step(...) is kept separate/optional since it depends on
 cadquery, which the rest of turbo_moc does not otherwise require.
 """
 
+import warnings
+
 import numpy as np
 from scipy.integrate import solve_ivp
 from scipy.interpolate import CubicHermiteSpline
@@ -1001,6 +1003,43 @@ def export_radial_blade_stl(blade_data, r1, r2, depth, stl_path,
 STATOR_PARAMETRIZATIONS = {"full": parametrize_stator_blade, "semi": parametrize_stator_blade_semi}
 
 
+class MinThicknessFallbackWarning(UserWarning):
+    """The requested stator min_thickness_ratio was unreachable and a smaller one was applied."""
+
+
+def _thicken_with_fallback(blade, requested):
+    """Apply ``requested``, or else the largest reachable ratio on the grid requested - 0.1 k, down to 1.0.
+
+    A 3D hub/tip (or displaced) wall may not reach the midspan ratio. The grid is the one of the former step-by-0.1
+    loop, so existing designs keep their geometry; bisection finds the same ratio when reachability is monotone,
+    with ~log2(10 (requested - 1)) refits instead of up to 10 (requested - 1). A lowered ratio is never silent:
+    it emits MinThicknessFallbackWarning. If even 1.0 is unreachable, the ValueError of 1.0 is raised.
+    """
+    try:
+        return enforce_min_thickness(blade, requested), requested
+    except ValueError:
+        if requested <= 1.0:
+            raise
+    candidates, ratio = [], requested                # exactly the old loop's sequence, incl. its rounding and its
+    while ratio > 1.0:                               # last value at or below 1.0
+        ratio = round(ratio - 0.1, 3)
+        candidates.append(ratio)
+    lo, hi, best = 0, len(candidates) - 1, None      # candidates fall with the index; find the first reachable
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        try:
+            result = enforce_min_thickness(blade, candidates[mid])
+            best, hi = (result, candidates[mid]), mid - 1
+        except ValueError:
+            lo = mid + 1
+    if best is None:
+        enforce_min_thickness(blade, candidates[-1])  # raises the readable error for the smallest ratio
+    warnings.warn(f"stator min_thickness_ratio {requested:g} cannot be reached for this wall; "
+                  f"applied {best[1]:g} instead (blade['min_thickness_ratio_applied'])",
+                  MinThicknessFallbackWarning, stacklevel=3)
+    return best
+
+
 LOCKED_CONTROL_POINTS = 2
 
 
@@ -1014,16 +1053,7 @@ def parametrize_stator(wall_x, wall_y, parametrization="full", control_point_off
     # The minimum-thickness correction is part of the baseline: the control-point editor shows it, and the
     # user's own edits are displacements relative to it.
     if min_thickness_ratio:
-        # A 3D hub/tip (or displaced) wall may not reach the midspan ratio: use the largest reachable one (step 0.1)
-        ratio = float(min_thickness_ratio)
-        while True:
-            try:
-                blade = enforce_min_thickness(blade, ratio)
-                break
-            except ValueError:
-                if ratio <= 1.0:
-                    raise
-                ratio = round(ratio - 0.1, 3)
+        blade, ratio = _thicken_with_fallback(blade, float(min_thickness_ratio))
         blade["min_thickness_ratio_applied"] = ratio
     if control_point_displacements:
         return apply_control_point_displacements(blade, control_point_displacements)

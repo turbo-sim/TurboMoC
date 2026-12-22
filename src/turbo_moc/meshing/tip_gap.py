@@ -1,7 +1,9 @@
 """Rotor tip clearance for the swept 3D passage (TurboExpo 3D, 2026-11-15).
 
-Opt-in: TURBOMOC_TIP_GAP_MM (radial clearance [mm], rotor rows only) and TURBOMOC_TIP_GAP_LAYERS (span layers inside
-the clearance, default 6, uniform). The blade occupies the span fraction [0, eta_tip], eta_tip = 1 - gap / h, swept with the
+Opt-in: TURBOMOC_TIP_GAP_MM (radial clearance [mm], rotor rows only), TURBOMOC_TIP_GAP_LAYERS (span layers inside
+the clearance, default 6) and TURBOMOC_TIP_GAP_STRETCH (symmetric tanh clustering toward the blade tip and the shroud,
+same law as meridional_channel.span_stations, default 0 = uniform; y+ ~ 1 meshes 2026-12-16: 43 layers, stretch 2.42
+give 1 um at both walls of a 0.5 mm gap with growth <= 1.25). The blade occupies the span fraction [0, eta_tip], eta_tip = 1 - gap / h, swept with the
 row's own clustered span stations scaled to eta_tip. Above the tip the passage section continues (tip blade profile at
 the local radius) and the blade interior is filled with a triangle mesh that shares the blade-wall nodes of the
 reference section, swept as prisms through the clearance layers (uniform).
@@ -25,14 +27,15 @@ def settings(config):
         return None
     height = float(config["meridional_channel"]["blade_height"])
     layers = int(os.environ.get("TURBOMOC_TIP_GAP_LAYERS", 6))
-    return {"gap_mm": gap, "height_mm": height, "eta_tip": 1.0 - gap / height, "layers": layers}
+    stretch = float(os.environ.get("TURBOMOC_TIP_GAP_STRETCH", 0.0))
+    return {"gap_mm": gap, "height_mm": height, "eta_tip": 1.0 - gap / height, "layers": layers, "stretch": stretch}
 
 
 def stations(numerics, gap):
     """Blade stations (row distribution scaled to eta_tip) + clearance stations; index of the tip station."""
     blade = meridional.span_stations(numerics) * gap["eta_tip"]
-    t = np.linspace(0, 1, gap["layers"] + 1)
-    clearance = gap["eta_tip"] + (1 - gap["eta_tip"]) * t  # uniform: the blade tip layer is ~0.2 mm
+    t = meridional.span_stations({"span_layers": gap["layers"], "span_stretch": gap.get("stretch", 0.0)})
+    clearance = gap["eta_tip"] + (1 - gap["eta_tip"]) * t  # stretch 0: uniform (the blade tip layer is ~0.2 mm)
     eta = np.concatenate((blade, clearance[1:]))
     return eta, len(blade) - 1
 
