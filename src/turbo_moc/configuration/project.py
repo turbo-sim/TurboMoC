@@ -301,6 +301,8 @@ _DEFAULT_STATOR_ROW = {'id': 'stator_1',
                                  'metal_angle_in': 0.0,
                                  'metal_angle_out': 65.0,
                                  'r_trailing': 0.5,
+                                 'r_leading': 0.0,  # Passage-first only; 0 = LE diameter 0.30 pitch
+                                 'le_wedge': 40.0,  # Passage-first only: angle of the sides leaving the LE circle
                                  'inlet_opening_ratio': 1.3,
                                  'min_thickness_ratio': 0.0,  # Opt-in; e.g. 6 for a presentable stator
                                  'throat_constraint': False,  # Opt-in: B-spline throat = MoC throat (item 4b)

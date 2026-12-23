@@ -1000,7 +1000,21 @@ def export_radial_blade_stl(blade_data, r1, r2, depth, stl_path,
     cq.exporters.export(solid, str(stl_path))
 
 
-STATOR_PARAMETRIZATIONS = {"full": parametrize_stator_blade, "semi": parametrize_stator_blade_semi}
+def _passage(symmetric):
+    def build(*args, **kwargs):
+        from turbo_moc.geometry import stator_passage
+        f = (stator_passage.parametrize_stator_blade_passage if symmetric
+             else stator_passage.parametrize_stator_blade_passage_semi)
+        return f(*args, **kwargs)
+    build.__name__ = "parametrize_stator_blade_passage" + ("" if symmetric else "_semi")
+    return build
+
+
+# full / semi: the paper parametrizations (default). passage / passage_semi: passage first (IMPROVEMENTS item 16,
+# geometry.stator_passage), opt-in until the CFD comparison.
+STATOR_PARAMETRIZATIONS = {"full": parametrize_stator_blade, "semi": parametrize_stator_blade_semi,
+                           "passage": _passage(True), "passage_semi": _passage(False)}
+PASSAGE_PARAMETRIZATIONS = ("passage", "passage_semi")
 
 
 class MinThicknessFallbackWarning(UserWarning):
@@ -1063,7 +1077,7 @@ def throat_check(blade):
 
 def parametrize_stator(wall_x, wall_y, parametrization="full", control_point_offsets=None,
                       control_point_displacements=None, min_thickness_ratio=0.0, throat_tolerance=0.0,
-                      throat_constraint=False, **kwargs):
+                      throat_constraint=False, nozzle=None, **kwargs):
     """Stator blade from a MoC wall, with the checks every caller needs.
 
     ``throat_tolerance`` (opt-in, 0 = off): when the fitted B-spline throat differs from the MoC throat by more than
@@ -1077,9 +1091,21 @@ def parametrize_stator(wall_x, wall_y, parametrization="full", control_point_off
     B-spline throat equals the MoC throat exactly, by the smallest change of the curve at the same n_cp
     (``geometry.throat.constrain_throat``). It is the last baseline step, after the min-thickness correction, so the
     control-point editor shows the constrained blade; the user's own edits are applied after it.
+
+    ``nozzle`` (optional): the MoC result the wall comes from. The passage parametrizations read the kernel end
+    from its axis (``stator_passage.kernel_end``); the others ignore it. Inputs that only the passage
+    parametrizations know (``le_pitch``, ``t_le``, ``r_leading``, ``le_wedge``, ``le_aspect``, ``max_chord``,
+    ``kernel_x``) are dropped for ``full``/``semi``.
     """
     if parametrization not in STATOR_PARAMETRIZATIONS:
         raise ValueError(f"Stator parametrization must be one of {tuple(STATOR_PARAMETRIZATIONS)}.")
+    if parametrization in PASSAGE_PARAMETRIZATIONS:
+        if nozzle is not None and kwargs.get("kernel_x") is None:
+            from turbo_moc.geometry.stator_passage import kernel_end
+            kwargs["kernel_x"] = kernel_end(nozzle)
+    else:
+        for key in ("le_pitch", "t_le", "r_leading", "le_wedge", "le_aspect", "max_chord", "kernel_x"):
+            kwargs.pop(key, None)
     tolerance = float(throat_tolerance or 0.0)
     if tolerance < 0:
         raise ValueError("blade_geometry.throat_tolerance must be 0 (off) or a positive fraction, e.g. 0.002.")
@@ -1095,7 +1121,17 @@ def parametrize_stator(wall_x, wall_y, parametrization="full", control_point_off
             blade = build(wall_x, wall_y, **{**kwargs, "n_cp": n_cp})
     # The minimum-thickness correction is part of the baseline: the control-point editor shows it, and the
     # user's own edits are displacements relative to it.
-    if min_thickness_ratio:
+    if min_thickness_ratio and parametrization in PASSAGE_PARAMETRIZATIONS:
+        # The passage blade owns its thickness (body >= 0.9 LE by construction); the convergent-body correction
+        # assumes the full/semi shape and would move the exact throat, so the ratio is checked, not applied.
+        required = float(min_thickness_ratio) * 2 * float(blade["r_trailing"])
+        thinnest = float(blade["passage_checks"]["thinnest_body"])
+        if thinnest < required:
+            raise ValueError(f"passage stator body is {thinnest:.3g} mm at its thinnest, below min_thickness_ratio "
+                             f"{float(min_thickness_ratio):g} x the TE thickness ({required:.3g} mm); raise "
+                             "blade_geometry.r_leading (LE radius) or lower the ratio.")
+        blade["min_thickness_ratio_applied"] = float(min_thickness_ratio)
+    elif min_thickness_ratio:
         blade, ratio = _thicken_with_fallback(blade, float(min_thickness_ratio))
         blade["min_thickness_ratio_applied"] = ratio
     if not isinstance(throat_constraint, (bool, np.bool_)):

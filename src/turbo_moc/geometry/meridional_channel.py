@@ -434,6 +434,9 @@ def scale_blade(blade, scale, origin):
         "natural_pitch",
         "throat_moc",
         "throat_fitted",
+        "le_thickness",             # passage stators (geometry.stator_passage)
+        "r_leading",
+        "moc_wall_fit_deviation",
     ):
         if name in result:
             result[name] *= scale
@@ -466,7 +469,7 @@ def build_section(nozzle, config, meridional_channel, eta=0.5, *, template=None)
         raise ValueError("A converged MoC nozzle solution is required.")
     wall = nozzle["wall_final"]
     raw = (
-        parametrize_stator(wall["x"], wall["y"], **config["blade"])
+        parametrize_stator(wall["x"], wall["y"], nozzle=nozzle, **config["blade"])
         if template is None
         else deepcopy(template)
     )

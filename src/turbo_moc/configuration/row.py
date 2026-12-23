@@ -119,6 +119,8 @@ def normalize(config):
         # Opt-in (0 = off): saved and new rows keep their geometry until a ratio (e.g. 6) is set.
         result["blade_geometry"].setdefault("min_thickness_ratio", 0.0)
         result["blade_geometry"].setdefault("throat_constraint", False)  # Opt-in (IMPROVEMENTS item 4b)
+        result["blade_geometry"].setdefault("r_leading", 0.0)     # Passage-first LE radius [mm]; 0 = 0.30 pitch
+        result["blade_geometry"].setdefault("le_wedge", 40.0)     # Passage-first LE wedge [deg]
         offsets = result["blade_geometry"].get("control_point_offsets") or {}
         result["blade_geometry"]["control_point_offsets"] = {int(key): float(value) for key, value in offsets.items()}
         displacements = result["blade_geometry"].get("control_point_displacements")

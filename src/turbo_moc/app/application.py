@@ -276,7 +276,9 @@ def controls(value, prefix, row_id, *, hidden_paths=()):
         elif path == "blade_geometry.parametrization":
             widget = dcc.Dropdown(id=identifier, options=[
                 {"label": "Symmetric (mirrored nozzle wall)", "value": "full"},
-                {"label": "Asymmetric (circular-arc pressure side)", "value": "semi"}],
+                {"label": "Asymmetric (circular-arc pressure side)", "value": "semi"},
+                {"label": "Passage first, symmetric", "value": "passage"},
+                {"label": "Passage first, asymmetric", "value": "passage_semi"}],
                 value=item, clearable=False, searchable=False)
         elif path == "rotor_design.blade_type":
             widget = dcc.Dropdown(id=identifier, options=ROTOR_BLADE_OPTIONS, value=item, clearable=False,
@@ -313,7 +315,19 @@ def controls(value, prefix, row_id, *, hidden_paths=()):
         label = "Blade parametrization" if path == "blade_geometry.parametrization" else name.replace("_", " ")
         if path == "blade_geometry.parametrization":
             title = ("Symmetric: the pressure side mirrors the MoC nozzle wall. "
-                     "Asymmetric: only the suction side follows the MoC wall; the pressure side is one circular arc.")
+                     "Asymmetric: only the suction side follows the MoC wall; the pressure side is one circular arc. "
+                     "Passage first: the passage is built first (MoC throat and walls exact, contracting inlet, "
+                     "round LE circle of radius r_leading, 0 = diameter 0.30 pitch, sides leaving it le_wedge "
+                     "degrees apart), so the pitch and chord follow from the nozzle; "
+                     "use about 60 control points, 15-60 s per design.")
+        if path in ("blade_geometry.r_leading", "blade_geometry.le_wedge"):
+            label = {"blade_geometry.r_leading": "LE radius [mm]",
+                     "blade_geometry.le_wedge": "LE wedge [deg]"}[path]
+            title = ("Passage-first stators only (full/semi ignore it). " + (
+                "Leading-edge circle radius; 0 = automatic, diameter 0.30 x pitch (at least 1 mm)."
+                if path.endswith("r_leading") else
+                "Angle between the two blade sides where they leave the leading-edge circle; 0 = parallel sides "
+                "(long thin front), 30-50 = round thick nose."))
         if prefix.startswith("flow_domain"):
             label = {"extension_length": "Extension length [chords]",
                      "domain_shift_value": "Domain shift value [pitch]",
@@ -1509,7 +1523,7 @@ def create_app(config_file=None, output_dir=None):
         stator, config, nozzle = editor_row(state, registry)
         inputs = {key: value for key, value in config["blade_geometry"].items() if key not in cp_editor.EDIT_FIELDS}
         wall = nozzle["wall_final"]
-        base = parametrize_stator(wall["x"], wall["y"], **inputs)
+        base = parametrize_stator(wall["x"], wall["y"], nozzle=nozzle, **inputs)
         identity = flow.keys(config, registry[stator["id"]]["nozzle"])["geometry"]
         session = cp_editor.make_session(base, config["blade_geometry"], identity)
         cp_editor.use_design_passage(session, flow.get_design(config, registry[stator["id"]]["nozzle"]))
@@ -1537,7 +1551,7 @@ def create_app(config_file=None, output_dir=None):
             # Rebuild from the current source geometry; never accept browser-provided baselines.
             inputs = {key: value for key, value in config["blade_geometry"].items() if key not in cp_editor.EDIT_FIELDS}
             wall = nozzle["wall_final"]
-            fresh = cp_editor.make_session(parametrize_stator(wall["x"], wall["y"], **inputs),
+            fresh = cp_editor.make_session(parametrize_stator(wall["x"], wall["y"], nozzle=nozzle, **inputs),
                                            config["blade_geometry"], identity)
             edits = cp_editor.edits_from_model(fresh, commit["model"])
             project = deepcopy(state["project"])

@@ -428,7 +428,7 @@ def build_geometry(nozzle, config):
     wall = nozzle["wall_final"]
     if not nozzle["converged"] or len(wall["x"]) < 2:
         raise RuntimeError("The nozzle design did not converge to a usable wall.")
-    blade = parametrize_stator(wall["x"], wall["y"], **config["blade"])
+    blade = parametrize_stator(wall["x"], wall["y"], nozzle=nozzle, **config["blade"])
     passage = config["passage"]
     flow_domain = generate_flow_domain(
         blade, wall, inlet_chords=passage["inlet_chords"],

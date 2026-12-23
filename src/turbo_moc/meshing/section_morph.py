@@ -81,7 +81,7 @@ def _stator_conformal(path, config, chord, metal_angle_out=None):
     geometry = dict(config["blade_geometry"])
     if metal_angle_out is not None:
         geometry["metal_angle_out"] = float(metal_angle_out)
-    contour = planar.blade_contour(parametrize_stator(wall["x"], wall["y"], **geometry))
+    contour = planar.blade_contour(parametrize_stator(wall["x"], wall["y"], nozzle=nozzle, **geometry))
     q = (contour - contour[np.argmax(contour[:, 1])]) * (chord / np.ptp(contour[:, 1]))
     return _closed_resample(q)
 

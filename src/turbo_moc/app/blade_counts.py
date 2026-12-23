@@ -21,7 +21,7 @@ def native_passage(config, solution, *, template=None):
         if template is None:
             from turbo_moc.geometry.stator_blade import parametrize_stator
             wall = solution["wall_final"]
-            template = parametrize_stator(wall["x"], wall["y"], **config["blade_geometry"])
+            template = parametrize_stator(wall["x"], wall["y"], nozzle=solution, **config["blade_geometry"])
         pitch = float(template["pitch"])
         chord = float(np.ptp(planar.blade_contour(template)[:, 1]))
     if not all(isfinite(x) and x > 0 for x in (pitch, chord)):

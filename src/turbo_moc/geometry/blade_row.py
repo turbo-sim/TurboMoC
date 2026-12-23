@@ -115,7 +115,7 @@ def build_design(nozzle, config, *, definition=None, template=None):
         raise ValueError("A converged MoC nozzle solution is required.")
     wall = nozzle["wall_final"]
     if template is None:
-        template = parametrize_stator(wall["x"], wall["y"], **config["blade_geometry"])
+        template = parametrize_stator(wall["x"], wall["y"], nozzle=nozzle, **config["blade_geometry"])
     if blade_self_intersects(template):
         raise ValueError("The stator blade outline crosses itself (high exit angle): raise "
                          "blade_geometry.inlet_opening_ratio, e.g. to 1.6-2.")
