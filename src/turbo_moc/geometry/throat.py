@@ -99,3 +99,71 @@ def moc_throat_width(blade):
     suction = np.array([blade["throat_point"]["x"], blade["throat_point"]["y"]], dtype=float)
     pressure = np.array([blade["pressure_throat_point"]["x"], blade["pressure_throat_point"]["y"]], dtype=float)
     return float(np.linalg.norm(suction - (pressure - sign * np.array([blade["pitch"], 0.0]))))
+
+
+def _closest_parameters(curve, domain, shift, point, neighbour_point):
+    """Spline parameters (u on the blade, v on the neighbour) of the throat, refined from the sampled throat."""
+    from scipy.optimize import minimize
+    u = np.linspace(*domain, 20000)
+    xy = curve(u)
+    u0 = u[np.argmin(np.linalg.norm(xy - point, axis=1))]
+    v0 = u[np.argmin(np.linalg.norm(xy - (neighbour_point - shift), axis=1))]
+    derivative = curve.derivative()
+
+    def objective(z):
+        d = curve(z[0]) - curve(z[1]) - shift
+        return float(d @ d), np.array([2 * d @ derivative(z[0]), -2 * d @ derivative(z[1])])
+
+    result = minimize(objective, [u0, v0], jac=True, method="L-BFGS-B", bounds=[domain, domain],
+                      options={"ftol": 1e-15, "gtol": 1e-12})
+    return float(result.x[0]), float(result.x[1])
+
+
+def constrain_throat(blade, target, tolerance=1e-4, iterations=6, max_shift=0.05):
+    """Blade whose B-spline throat equals ``target``, by the smallest change of the curve (IMPROVEMENTS item 4b).
+
+    The throat width g = |C(u) - C(v) - s| (u on the blade, v on its neighbour one pitch ``s`` away) is stationary in
+    u and v, so dg/dP_i = n . (B_i(u) - B_i(v)) exactly, with n the unit throat direction. Each step solves
+    min |dP|^2 subject to that linearized constraint, over the editable control points (the first and last two,
+    which fix the trailing edge, stay put). The minimum-norm step moves only the control points whose basis
+    functions carry the two throat points (at most 4 + 4, along n), so outside their support the blade is the
+    plain fit. (Minimizing the change of the whole curve instead spreads the correction over the blade and moves
+    the points more: tried 2026-12-23.) The throat is then measured again, since it can slide along the wall. Raises ValueError when the control points would
+    move more than ``max_shift`` x chord, instead of distorting the blade silently.
+    """
+    from turbo_moc.geometry.stator_blade import _with_control_points, blade_chord, editable_control_points
+    spline = _spline(blade)
+    if spline is None:
+        raise ValueError("The throat constraint needs the blade's B-spline (control_points and knots).")
+    knots = np.asarray(blade["knots"], dtype=float)
+    original = np.asarray(blade["control_points"], dtype=float)
+    points = original.copy()
+    free = np.asarray(editable_control_points(blade))
+    domain = spline[1]
+    shift = np.array([blade["pitch"], 0.0], dtype=float)
+    chord = blade_chord(blade)
+    current, error = blade, np.inf
+    for _ in range(iterations + 1):
+        throat = cascade_throat(current)
+        error = throat["width"] / target - 1
+        if abs(error) < tolerance:
+            break
+        curve = BSpline(knots, points, DEGREE)
+        u, v = _closest_parameters(curve, domain, shift, throat["point"], throat["neighbour_point"])
+        gap = curve(u) - curve(v) - shift
+        width = float(np.linalg.norm(gap))
+        normal = gap / width
+        rows = BSpline.design_matrix(np.array([u, v]), knots, DEGREE).toarray()[:, free]
+        a = rows[0] - rows[1]
+        points[free] += np.outer((target - width) / float(a @ a) * a, normal)
+        moved = float(np.max(np.linalg.norm(points - original, axis=1)))
+        if moved > max_shift * chord:
+            raise ValueError(f"Holding the MoC throat ({target:.4g} mm) would move the control points by "
+                             f"{100 * moved / chord:.1f} % of the chord (limit {100 * max_shift:g} %); the fit is "
+                             "too far from the MoC wall. Raise n_cp instead.")
+        current = _with_control_points(blade, points)
+    else:
+        raise ValueError(f"The throat constraint did not converge (throat {100 * error:+.3f} % off the MoC throat).")
+    if current is blade:
+        return dict(blade, throat_constraint_shift=0.0)
+    return dict(current, throat_constraint_shift=float(np.max(np.linalg.norm(points - original, axis=1)) / chord))

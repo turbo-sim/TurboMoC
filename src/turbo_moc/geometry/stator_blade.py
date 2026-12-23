@@ -1062,7 +1062,8 @@ def throat_check(blade):
 
 
 def parametrize_stator(wall_x, wall_y, parametrization="full", control_point_offsets=None,
-                      control_point_displacements=None, min_thickness_ratio=0.0, throat_tolerance=0.0, **kwargs):
+                      control_point_displacements=None, min_thickness_ratio=0.0, throat_tolerance=0.0,
+                      throat_constraint=False, **kwargs):
     """Stator blade from a MoC wall, with the checks every caller needs.
 
     ``throat_tolerance`` (opt-in, 0 = off): when the fitted B-spline throat differs from the MoC throat by more than
@@ -1071,6 +1072,11 @@ def parametrize_stator(wall_x, wall_y, parametrization="full", control_point_off
     of the final blade is stored (``throat_moc``, ``throat_fitted``, ``throat_fit_error``) and an error above the
     tolerance (0.5 % when off) emits ``ThroatFitWarning``. The default fit is unchanged, so existing designs keep
     their geometry.
+
+    ``throat_constraint`` (opt-in, False = off; IMPROVEMENTS item 4b): the baseline blade is corrected so that its
+    B-spline throat equals the MoC throat exactly, by the smallest change of the curve at the same n_cp
+    (``geometry.throat.constrain_throat``). It is the last baseline step, after the min-thickness correction, so the
+    control-point editor shows the constrained blade; the user's own edits are applied after it.
     """
     if parametrization not in STATOR_PARAMETRIZATIONS:
         raise ValueError(f"Stator parametrization must be one of {tuple(STATOR_PARAMETRIZATIONS)}.")
@@ -1092,6 +1098,12 @@ def parametrize_stator(wall_x, wall_y, parametrization="full", control_point_off
     if min_thickness_ratio:
         blade, ratio = _thicken_with_fallback(blade, float(min_thickness_ratio))
         blade["min_thickness_ratio_applied"] = ratio
+    if not isinstance(throat_constraint, (bool, np.bool_)):
+        raise ValueError("blade_geometry.throat_constraint must be true or false.")
+    blade["throat_constraint_applied"] = bool(throat_constraint)
+    if throat_constraint:
+        from turbo_moc.geometry.throat import constrain_throat, moc_throat_width
+        blade = constrain_throat(blade, moc_throat_width(blade))
     if control_point_displacements:
         blade = apply_control_point_displacements(blade, control_point_displacements)
     elif control_point_offsets:
@@ -1101,7 +1113,8 @@ def parametrize_stator(wall_x, wall_y, parametrization="full", control_point_off
     if abs(blade["throat_fit_error"]) > limit:
         warnings.warn(f"stator throat of the fitted blade is {100 * blade['throat_fit_error']:+.2f} % off the MoC "
                       f"throat (n_cp {blade['n_cp']}, limit {100 * limit:.2g} %); the mass flow follows the fitted "
-                      "throat. Raise n_cp or set blade_geometry.throat_tolerance.", ThroatFitWarning, stacklevel=2)
+                      "throat. Set blade_geometry.throat_constraint, raise n_cp or set "
+                      "blade_geometry.throat_tolerance.", ThroatFitWarning, stacklevel=2)
     return blade
 
 

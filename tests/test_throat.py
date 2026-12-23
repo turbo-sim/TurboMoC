@@ -102,3 +102,38 @@ def test_placed_throat_to_pitch_equals_the_fit_error_at_the_natural_pitch(small_
     on, blade = deviation()
     assert on == pytest.approx(blade["throat_fit_error"], abs=2e-4)
     assert abs(off - on) > 0.01
+
+
+# --- Item 4b: constrained throat fit (opt-in, 2026-12-23) ---------------------------------------------------------
+
+@pytest.mark.parametrize("parametrization", ["full", "semi"])
+@pytest.mark.parametrize("n_cp", [15, 30])
+def test_throat_constraint_holds_the_moc_throat(small_design, parametrization, n_cp):
+    free, _ = _stator(small_design, parametrization=parametrization, n_cp=n_cp)
+    held, caught = _stator(small_design, parametrization=parametrization, n_cp=n_cp, throat_constraint=True)
+    assert held["n_cp"] == n_cp and held["throat_constraint_applied"]
+    assert abs(held["throat_fit_error"]) < 5e-4 and not caught
+    assert 0 < held["throat_constraint_shift"] < 0.05
+    # The correction is local: the trailing edge (locked control points) and the far end do not move
+    a, b = np.asarray(free["control_points"]), np.asarray(held["control_points"])
+    assert np.allclose(a[:2], b[:2]) and np.allclose(a[-2:], b[-2:])
+    assert np.count_nonzero(np.linalg.norm(a - b, axis=1) > 1e-12) <= 8   # only the throat points' supports
+
+
+def test_throat_constraint_is_off_by_default(small_design):
+    default, _ = _stator(small_design, n_cp=15)
+    off, _ = _stator(small_design, n_cp=15, throat_constraint=False)
+    assert not default["throat_constraint_applied"]
+    assert default["control_points"] == off["control_points"]
+
+
+def test_throat_constraint_keeps_control_point_edits(small_design):
+    held, _ = _stator(small_design, n_cp=15, throat_constraint=True)
+    edited, _ = _stator(small_design, n_cp=15, throat_constraint=True, control_point_offsets={3: 0.001})
+    moved = np.linalg.norm(np.asarray(edited["control_points"]) - np.asarray(held["control_points"]), axis=1)
+    assert moved[3] > 0 and np.count_nonzero(moved > 1e-12) == 1   # the edit applies on the constrained baseline
+
+
+def test_throat_constraint_must_be_a_flag(small_design):
+    with pytest.raises(ValueError, match="throat_constraint"):
+        _stator(small_design, throat_constraint="yes")
