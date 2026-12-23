@@ -12,6 +12,7 @@ spline itself, in a window around the polyline minimum.
 """
 import numpy as np
 from scipy.interpolate import BSpline
+from scipy.spatial import cKDTree
 
 DEGREE = 3
 
@@ -30,11 +31,30 @@ def _point_segment(points, start, end):
     return np.linalg.norm(points[:, None, :] - closest, axis=2), closest
 
 
+def _candidates(points, line):
+    """Points and segments of ``line`` that can hold the minimum point-to-segment distance (exact pruning).
+
+    The nearest-vertex distance D bounds the minimum from above, and a point within D of a segment lies within
+    D + L of one of its end vertices (L the longest segment). So only points with a vertex within D + L can be the
+    closest, and only segments ending at such vertices can be the closest segment. The all-pairs step then runs on
+    these few instead of on every pair (4000 x 4000 for the spline refinement).
+    """
+    tree = cKDTree(line)
+    vertex_distance = tree.query(points)[0]
+    reach = (vertex_distance.min() + np.max(np.linalg.norm(np.diff(line, axis=0), axis=1))) * (1 + 1e-9)
+    keep = np.flatnonzero(vertex_distance <= reach)
+    vertices = np.unique(np.concatenate([np.asarray(v, dtype=int) for v in tree.query_ball_point(points[keep], reach)]))
+    segments = np.unique(np.concatenate([vertices - 1, vertices]))
+    return keep, segments[(segments >= 0) & (segments < len(line) - 1)]
+
+
 def polyline_distance(a, b):
     """Minimum distance between two polylines (n x 2, m x 2), with the two closest points."""
     best = (np.inf, None, None)
     for points, line, swap in ((a, b, False), (b, a, True)):
-        distance, closest = _point_segment(points, line[:-1], line[1:])
+        keep, segments = _candidates(points, line)
+        points = points[keep]
+        distance, closest = _point_segment(points, line[segments], line[segments + 1])
         i, j = np.unravel_index(np.argmin(distance), distance.shape)
         if distance[i, j] < best[0]:
             pair = (points[i], closest[i, j])

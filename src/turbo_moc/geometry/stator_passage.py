@@ -20,6 +20,7 @@ passage -1):
 2. Each side is one curvature law kappa(s) = g(s/L)/L, g a degree-6 Bernstein polynomial with g >= 0, so it turns
    one way only. Turn and end point are equality constraints and the scale-free fairness int g'(u)^2 du is
    minimized (SLSQP).
+
    - The suction side runs from the nose to the start of the exact MoC throat arc, G2 there with the exact arc
      tangent and curvature. Its curvature rises smoothly into the throat, with no shoulder. At the nose it is G2
      too: kappa(s) = kappa_nose exp(-s / l_b) + g(s/L)/L with g(0) = 0 and l_b = LE_BLEND x nose radius, so the
@@ -27,6 +28,7 @@ passage -1):
    - The pressure side runs from the nose to the start of a short transonic zone (width w_n y_t -> y_t, convex
      width law, ``convex_width``), G2 there, then follows the zone: the straight back (asymmetric) or the convex
      nozzle wall (symmetric; its one sign change is inherent).
+
    The leading-edge position is the only outer variable (Nelder-Mead from a scan). Every candidate must have no
    crossing with its own blade or the neighbour, a body no thinner than the leading edge, a passage width that
    decreases to the throat (so the quasi-1D pressure falls monotonically, whatever the fluid), and an optional
