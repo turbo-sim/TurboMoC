@@ -85,3 +85,14 @@ def test_invalid_ratio(small_design):
     wall = nozzle["wall_final"]
     with pytest.raises(ValueError, match="min_thickness_ratio"):
         parametrize_stator(wall["x"], wall["y"], **_inputs(config, min_thickness_ratio=-1.0))
+
+
+def test_fallback_is_shown_in_the_statistics():
+    """IMPROVEMENTS item 15 leftover: a lowered ratio is a note in the app statistics, a reached one is not."""
+    from turbo_moc.app.design_statistics import thickness_fallback
+    config = {"blade_geometry": {"min_thickness_ratio": 6.0}}
+    assert "6 cannot be reached" in thickness_fallback(config, {"min_thickness_ratio_applied": 4.5})
+    assert "4.5 applied" in thickness_fallback(config, {"min_thickness_ratio_applied": 4.5})
+    assert thickness_fallback(config, {"min_thickness_ratio_applied": 6.0}) is None
+    assert thickness_fallback({"blade_geometry": {"min_thickness_ratio": 0.0}}, {}) is None
+    assert thickness_fallback(config, None) is None

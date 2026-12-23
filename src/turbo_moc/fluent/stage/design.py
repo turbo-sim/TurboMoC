@@ -91,6 +91,7 @@ def prepare(workflow, output_dir):
         registry = {}
     sizing = run_jobs(project, ("nozzle", "reference", "volume"), uuid4().hex, registry)
     check_natural_pitch(project, registry, sizing)
+    check_manufacturing(project, registry)
     data, _ = project_export.build_archive(project, registry)
     mesh_dir = output_dir / "mesh"
     mesh_dir.mkdir(parents=True, exist_ok=True)
@@ -98,6 +99,26 @@ def prepare(workflow, output_dir):
         archive.extractall(mesh_dir)
     (output_dir / "project.yaml").write_text(yaml.safe_dump(project, sort_keys=False), encoding="utf-8")
     return project, registry
+
+
+def check_manufacturing(project, registry):
+    """Print each row's LE and TE thickness [mm] and warn below the manufacturing limits (IMPROVEMENTS item 6)."""
+    from turbo_moc.app import workflow as flow
+    from turbo_moc.geometry import manufacturing
+    messages = []
+    for row_id in ROWS:
+        config = flow.resolved_configuration(project, row_id, registry)
+        reference = registry[row_id]["nozzle"]
+        blade = flow.get_design(config, reference).blade
+        edges = (manufacturing.rotor_edges(flow.load_nozzle(reference, config), blade) if "rotor_design" in config
+                 else manufacturing.stator_edges(blade))
+        if edges is None:
+            print(f"    {row_id}: no stored edge radii, manufacturing check skipped")
+            continue
+        print(f"    {row_id}: LE {edges['leading_edge']:.3f} mm, TE {edges['trailing_edge']:.3f} mm "
+              f"(limits {edges['limits']['leading_edge']:g} / {edges['limits']['trailing_edge']:g} mm)")
+        messages += manufacturing.check(edges, row_id, warn=True)
+    return messages
 
 
 def check_natural_pitch(project, registry, sizing):

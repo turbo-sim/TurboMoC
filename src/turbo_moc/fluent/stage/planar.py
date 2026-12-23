@@ -409,7 +409,13 @@ def main(config_file, mode="stage"):
     expressions, state = generate_barotropic_model(barotropy, {"nozzle": parameters}, design["stator"]["nozzle"],
                                                    baro, output_dir / "barotropy")
 
-    options = workflow["fluent"]
+    options = dict(workflow["fluent"])
+    if not rotor_only:  # IMPROVEMENTS item 7: a liquid stator inlet starts at rest, not from hybrid initialization
+        from .setup import resolve_start
+        options["start"] = resolve_start(options, parameters)
+        if options["start"] and options["start"].get("reason"):
+            print(f"    liquid stator inlet: standard start at {options['start']['pressure'] / 1e3:.1f} kPa "
+                  "(1.02 p_sat(T0)), not hybrid; set fluent.start: false to keep hybrid", flush=True)
     print(f"3/5 Launch Fluent 2D ({options['ui_mode']})", flush=True)
     fluent_dir = output_dir / "fluent"
     fluent_dir.mkdir(exist_ok=True)

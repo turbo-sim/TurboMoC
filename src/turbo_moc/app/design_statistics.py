@@ -13,6 +13,7 @@ from turbo_moc.app.rotor_speed import resolve_speed
 from turbo_moc.configuration import project as projects
 from turbo_moc.configuration.fluid_inputs import inlet_values
 from turbo_moc.configuration.rotor import inlet_radius_mm
+from turbo_moc.geometry import manufacturing
 
 ASSUMPTIONS = [
     "Meanline (midspan) estimates: the MoC and vortex solutions are two-dimensional sections.",
@@ -62,6 +63,11 @@ def choked_mass_flux(fluid, total, samples=240):
     It is (rho a)* for a smooth equation of state and the flux at the flashing kink for a two-phase (HEM) inlet,
     where the sound speed jumps, so it does not rely on the MoC axis starting at M = 1 (IMPROVEMENTS item 18).
     """
+    return choked_point(fluid, total, samples)[0]
+
+
+def choked_point(fluid, total, samples=240):
+    """(rho V)* and the static pressure where it is reached (``choked_mass_flux``; the JAX port needs the pressure)."""
     def flux(p):
         local = fluid.get_state(jxp.PSmass_INPUTS, p, total["s"])
         return float(local.rho) * sqrt(max(2 * (total["h"] - float(local.h)), 0.0))
@@ -81,7 +87,8 @@ def choked_mass_flux(fluid, total, samples=240):
             high = b
         else:
             low = a
-    return max(flux(0.5 * (low + high)), values[k])
+    refined = flux(0.5 * (low + high))
+    return (refined, 0.5 * (low + high)) if refined >= values[k] else (values[k], pressures[k])
 
 
 def throat_mass_flow(fluid, total, blade, channel):
@@ -108,6 +115,26 @@ def rotor_radii(config):
         return None, None
     outlet = float(channel["outlet_radius"]) if channel["type"] == "radial" else inlet
     return inlet / 1000, outlet / 1000
+
+
+def edge_rows(edges):
+    """Card rows for the LE and TE thickness of a placed blade (``geometry.manufacturing``)."""
+    if edges is None:
+        return []
+    leading = "Leading-edge " + ("thickness" if edges["leading_edge_measure"] == "LE thickness"
+                                 else "nose diameter")
+    return [(f"{leading} [mm] (min {edges['limits']['leading_edge']:g})", edges["leading_edge"]),
+            (f"Trailing-edge thickness [mm] (min {edges['limits']['trailing_edge']:g})", edges["trailing_edge"])]
+
+
+def thickness_fallback(config, blade):
+    """Message when the stator min-thickness ratio was lowered (IMPROVEMENTS item 15), else None."""
+    requested = float(config["blade_geometry"].get("min_thickness_ratio") or 0.0)
+    applied = None if blade is None else blade.get("min_thickness_ratio_applied")
+    if not requested or applied is None or float(applied) >= requested:
+        return None
+    return (f"min_thickness_ratio {requested:g} cannot be reached for this wall; {float(applied):g} applied "
+            "(the convergent body is thinner than requested).")
 
 
 def stator_statistics(project, row, config, data, blade=None):
@@ -147,6 +174,10 @@ def stator_statistics(project, row, config, data, blade=None):
         if "throat_pitch_moc" in blade:  # Item 5: placed pitch-to-chord differs from the edited blade's natural one
             performance.append(("Throat-to-pitch, spline fit vs MoC [%]",
                                 100 * (width / float(blade["pitch"]) / blade["throat_pitch_moc"] - 1)))
+    if blade is not None:  # IMPROVEMENTS item 6: edges of the placed blade against the manufacturing limits
+        performance += edge_rows(manufacturing.stator_edges(blade))
+    if blade is not None and blade.get("min_thickness_ratio_applied") is not None:
+        performance.append(("Min-thickness ratio, applied [-]", float(blade["min_thickness_ratio_applied"])))
     return {"total": total, "exit": exit_state, "stations": stations, "performance": performance,
             "mass_flow": mass_flow, "fluid": fluid}
 
@@ -401,6 +432,11 @@ def panel(project, registry):
                     blade = None
                     notes.append(f"{role}: no mass flow until the blade geometry is available ({exc}).")
                 stator = stator_statistics(project, row, config, result, blade)
+                fallback = thickness_fallback(config, blade)
+                if fallback:
+                    notes.append(f"{role}: {fallback}")
+                if blade is not None:
+                    notes += manufacturing.check(manufacturing.stator_edges(blade), role)
                 exit_station = stator["stations"][-1]
                 stator_exit = (exit_station["meridional"], exit_station["tangential"])
                 cards.append(card("Stator", "Method of characteristics · absolute frame", stator["performance"],
@@ -415,6 +451,12 @@ def panel(project, registry):
             else:
                 coupled = stator if config.get("rotor_source") else None
                 rotor = rotor_statistics(project, row, config, result, coupled)
+                try:  # IMPROVEMENTS item 6: edges of the placed rotor blade
+                    edges = manufacturing.rotor_edges(result, flow.get_design(config, references.get("nozzle")).blade)
+                except (ValueError, OSError, RuntimeError, KeyError):
+                    edges = None
+                rotor["performance"] += edge_rows(edges)
+                notes += manufacturing.check(edges, role)
                 absolute = rotor["triangles"]["inlet"]["U"] is not None
                 frame = "relative and absolute frames" if absolute else "relative frame"
                 kind = config["rotor_design"].get("blade_type", "vortex")
