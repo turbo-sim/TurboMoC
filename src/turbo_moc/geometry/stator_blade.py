@@ -1042,22 +1042,67 @@ def _thicken_with_fallback(blade, requested):
 
 LOCKED_CONTROL_POINTS = 2
 
+THROAT_WARNING = 0.005                # relative throat error of the fitted blade that triggers ThroatFitWarning
+THROAT_REFINEMENT = (45, 60, 90, 120)  # n_cp tried, in order, by throat_tolerance (IMPROVEMENTS item 4)
+
+
+class ThroatFitWarning(UserWarning):
+    """The geometric throat of the fitted stator B-spline differs from the MoC throat beyond tolerance."""
+
+
+def throat_check(blade):
+    """Geometric throat of the blade as built (``geometry.throat.cascade_throat``) against the MoC throat."""
+    from turbo_moc.geometry.throat import cascade_throat, moc_throat_width
+    reference = moc_throat_width(blade)
+    fitted = cascade_throat(blade)["width"]
+    # The throat-to-pitch ratio at the MoC pitch is scale-free: a spline fit at another pitch-to-chord compares
+    # its own ratio with it (IMPROVEMENTS item 5)
+    return {"throat_moc": reference, "throat_fitted": fitted, "throat_fit_error": fitted / reference - 1,
+            "throat_pitch_moc": reference / float(blade["pitch"])}
+
 
 def parametrize_stator(wall_x, wall_y, parametrization="full", control_point_offsets=None,
-                      control_point_displacements=None, min_thickness_ratio=0.0, **kwargs):
+                      control_point_displacements=None, min_thickness_ratio=0.0, throat_tolerance=0.0, **kwargs):
+    """Stator blade from a MoC wall, with the checks every caller needs.
+
+    ``throat_tolerance`` (opt-in, 0 = off): when the fitted B-spline throat differs from the MoC throat by more than
+    this fraction, the fit is repeated with more control points (``THROAT_REFINEMENT``) until it does not. It is
+    skipped when control points are edited, since the edits are indexed by control point. In every case the throat
+    of the final blade is stored (``throat_moc``, ``throat_fitted``, ``throat_fit_error``) and an error above the
+    tolerance (0.5 % when off) emits ``ThroatFitWarning``. The default fit is unchanged, so existing designs keep
+    their geometry.
+    """
     if parametrization not in STATOR_PARAMETRIZATIONS:
         raise ValueError(f"Stator parametrization must be one of {tuple(STATOR_PARAMETRIZATIONS)}.")
-    blade = STATOR_PARAMETRIZATIONS[parametrization](wall_x, wall_y, **kwargs)
+    tolerance = float(throat_tolerance or 0.0)
+    if tolerance < 0:
+        raise ValueError("blade_geometry.throat_tolerance must be 0 (off) or a positive fraction, e.g. 0.002.")
+    build = STATOR_PARAMETRIZATIONS[parametrization]
+    blade = build(wall_x, wall_y, **kwargs)
     if control_point_offsets and control_point_displacements:
         raise ValueError("Use control_point_offsets or control_point_displacements, not both.")
+    if tolerance and not (control_point_offsets or control_point_displacements):
+        start = int(kwargs.get("n_cp", blade["n_cp"]))
+        for n_cp in [n for n in THROAT_REFINEMENT if n > start]:
+            if abs(throat_check(blade)["throat_fit_error"]) <= tolerance:
+                break
+            blade = build(wall_x, wall_y, **{**kwargs, "n_cp": n_cp})
     # The minimum-thickness correction is part of the baseline: the control-point editor shows it, and the
     # user's own edits are displacements relative to it.
     if min_thickness_ratio:
         blade, ratio = _thicken_with_fallback(blade, float(min_thickness_ratio))
         blade["min_thickness_ratio_applied"] = ratio
     if control_point_displacements:
-        return apply_control_point_displacements(blade, control_point_displacements)
-    return apply_control_point_offsets(blade, control_point_offsets) if control_point_offsets else blade
+        blade = apply_control_point_displacements(blade, control_point_displacements)
+    elif control_point_offsets:
+        blade = apply_control_point_offsets(blade, control_point_offsets)
+    blade.update(throat_check(blade))
+    limit = tolerance or THROAT_WARNING
+    if abs(blade["throat_fit_error"]) > limit:
+        warnings.warn(f"stator throat of the fitted blade is {100 * blade['throat_fit_error']:+.2f} % off the MoC "
+                      f"throat (n_cp {blade['n_cp']}, limit {100 * limit:.2g} %); the mass flow follows the fitted "
+                      "throat. Raise n_cp or set blade_geometry.throat_tolerance.", ThroatFitWarning, stacklevel=2)
+    return blade
 
 
 def _ray_hit(origin, direction, polyline):

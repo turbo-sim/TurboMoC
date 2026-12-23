@@ -152,7 +152,7 @@ def compute(output_dir, report_dir=None):
         ("Mass flow rate, full annulus", "kg/s", mass_flow, design["stator"]["mass_flow"], "relative", ".3f"),
         ("Mass flow rate, one rotor passage", "kg/s", flows["outlet"] / blades["rotor_1"], None, None, ".4f"),
         ("Torque, full rotor", "N m", abs(torque), None, None, ".2f"),
-        ("Power", "kW", power / 1e3, design_stage.get("Power, annulus estimate [kW]"), "relative", ".2f"),
+        ("Power", "kW", power / 1e3, design_stage.get("Power, throat mass flow [kW]", design_stage.get("Power, annulus estimate [kW]")), "relative", ".2f"),
         ("Specific work (torque)", "kJ/kg", work / 1e3, design_stage.get("Specific work [kJ/kg]"), "relative", ".3f"),
         ("Specific work (Euler)", "kJ/kg", euler / 1e3, design_stage.get("Specific work [kJ/kg]"), "relative", ".3f"),
         # Rotor loss from energy and torque: the moving-frame solution does not conserve angular momentum

@@ -50,6 +50,12 @@ def main(config_file, plots_only=False, case_filename=None):
         isentrope = relative_isentrope(rotor["fluid_name"], rotor["P0_rel"], rotor["T0_rel"],
                                        rotor.get("Q0_rel", float("nan")))
         results.starting["kantrowitz_ratio_cfd"] = kantrowitz_ratio(isentrope, results.rotor_in["M_rel"])
+        unique = rotor.get("unique_incidence") or {}  # IMPROVEMENTS item 19: the incidence the blade was built with
+        results.starting["incidence_model"] = "unique" if unique.get("applied") else "manual"
+        if "incidence" in rotor:
+            results.starting["design_incidence"] = float(rotor["incidence"])
+        if unique.get("applied"):
+            results.starting["unique_mach_E"] = float(unique["M_E"])
     paths, loading = figures.make_all(results, report_dir / "figures", options)
     (report_dir / "report.json").write_text(json.dumps({
         "stations": results.stations,

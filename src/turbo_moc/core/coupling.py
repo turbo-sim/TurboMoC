@@ -103,7 +103,9 @@ def derive_rotor_inlet_from_stator(nozzle_result, alpha_deg, U, stator_efficienc
     else:
         Q0_rel = float("nan")
         nudge = max(1e-3, abs(T0_rel) * 1e-4)
-        liquid = (P0_rel < float(fluid.critical_point.p)
+        # Pseudo-pure mixtures (e.g. Air) have no critical_point in jaxprop and no liquid phase here: nudge up.
+        critical = getattr(fluid, "critical_point", None)
+        liquid = (critical is not None and P0_rel < float(critical.p)
                   and T0_rel < float(fluid.get_state(jxp.PQ_INPUTS, P0_rel, 0.0).T))
         T0_rel += -nudge if liquid else nudge
 

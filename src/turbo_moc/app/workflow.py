@@ -323,6 +323,9 @@ def edited_configuration(base, values, identifiers):
             continue
         if value is None:
             raise ValueError(f"{identifier['path']} requires a value.")
+        if identifier["path"] == "rotor_design.incidence_model" and value == "manual":
+            target.pop("incidence_model", None)  # Manual is the default: stored as absent, so job identities stay
+            continue
         if path[-1] in INTEGER_KEYS:
             if isinstance(value, bool) or int(value) != value:
                 raise ValueError(f"{identifier['path']} requires an integer.")
@@ -369,6 +372,9 @@ def edited_project(base, values, identifiers):
             continue
         if value is None:
             raise ValueError(f"{row['id']}.{identifier['path']} requires a value.")
+        if identifier["path"] == "rotor_design.incidence_model" and value == "manual":
+            target.pop("incidence_model", None)  # Manual is the default: stored as absent, so job identities stay
+            continue
         if path[-1] in INTEGER_KEYS:
             if isinstance(value, bool) or int(value) != value:
                 raise ValueError(f"{row['id']}.{identifier['path']} requires an integer.")
@@ -386,6 +392,9 @@ def edited_project(base, values, identifiers):
                     inputs.pop(name, None)
     # Selecting a geometry-only rotor blade adds its parameter group (saved values kept).
     for row in project["rows"]:
-        with_geometric_defaults(row["geometry"].get("rotor_design"))
+        design = row["geometry"].get("rotor_design")
+        with_geometric_defaults(design)
+        if isinstance(design, dict) and design.get("blade_type", "vortex") != "vortex":
+            design.pop("incidence_model", None)  # Its selector is hidden for other blade types: manual incidence
     return project
 

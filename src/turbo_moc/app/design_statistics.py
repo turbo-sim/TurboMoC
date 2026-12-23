@@ -1,5 +1,5 @@
 """Meanline design statistics from the stator MoC and rotor vortex solutions."""
-from math import atan2, cos, degrees, hypot, isfinite, pi, radians, sin, sqrt
+from math import atan2, cos, degrees, hypot, isfinite, radians, sin, sqrt
 
 import jaxprop as jxp
 import numpy as np
@@ -16,11 +16,14 @@ from turbo_moc.configuration.rotor import inlet_radius_mm
 
 ASSUMPTIONS = [
     "Meanline (midspan) estimates: the MoC and vortex solutions are two-dimensional sections.",
-    "Isentropic flow in both rows; no profile, endwall, trailing-edge or mixing losses.",
+    "Isentropic rotor; the only stator loss is the kinetic-energy efficiency of the coupling (1 = loss-free); "
+    "no profile, endwall, trailing-edge or mixing losses.",
     "Stator exit = rotor inlet: the static state at the end of the MoC wall is transferred without an interspace model.",
     "Angles are measured from the axial (meridional) direction; positive tangential components follow the stator turning.",
     "Rotor exit: the relative stagnation enthalpy follows rothalpy conservation between the mean inlet and outlet radii.",
-    "Mass flow: uniform stator exit velocity over the full annulus, without blade blockage (annular machines only).",
+    "Mass flow: choked mass flux of the inlet isentrope through the geometric throat of the placed stator blade "
+    "(the final B-spline, after pitch, thickness and control-point edits) × blade height × blade count "
+    "(annular machines only).",
 ]
 
 
@@ -28,7 +31,10 @@ NOTATION = [
     "V absolute velocity, W relative velocity, U blade speed; V = W + U.",
     "Subscripts m and t: meridional and tangential components. Stations: 0 stator inlet, 1 stator exit / rotor inlet, 2 rotor exit.",
     "Absolute frame: stator and stationary observer. Relative frame: rotating with the rotor at the mean radius.",
-    "Efficiency, total-to-static: Euler work / (h₀₀ − h₂ at the inlet entropy); degree of reaction: (h₁ − h₂)/(h₀₀ − h₂).",
+    "Efficiency, total-to-static: Euler work / (h₀₀ − h₂ₛ), with h₂ₛ = h(p₂, s₀₀) at the stage inlet entropy; "
+    "degree of reaction: (h₁ − h₂)/(h₀₀ − h₂).",
+    "Rotor inlet triangle: relative flow angle (stator exit triangle); with unique incidence the blade (metal) angle "
+    "differs from it by the incidence.",
 ]
 
 
@@ -50,6 +56,44 @@ def static_from_velocity(fluid, h0, s, mach):
     return state(fluid, jxp.HmassSmass_INPUTS, brentq(residual, low, high, xtol=1e-6), s)
 
 
+def choked_mass_flux(fluid, total, samples=240):
+    """Choking mass flux (rho V)* of the inlet isentrope: the maximum of rho V = rho sqrt(2 (h00 - h)) at s00.
+
+    It is (rho a)* for a smooth equation of state and the flux at the flashing kink for a two-phase (HEM) inlet,
+    where the sound speed jumps, so it does not rely on the MoC axis starting at M = 1 (IMPROVEMENTS item 18).
+    """
+    def flux(p):
+        local = fluid.get_state(jxp.PSmass_INPUTS, p, total["s"])
+        return float(local.rho) * sqrt(max(2 * (total["h"] - float(local.h)), 0.0))
+
+    pressures = np.linspace(0.05, 0.999, samples) * total["p"]
+    values = []
+    for p in pressures:
+        try:
+            values.append(flux(p))
+        except (ValueError, RuntimeError):
+            values.append(-np.inf)
+    k = int(np.argmax(values))
+    low, high = pressures[max(k - 1, 0)], pressures[min(k + 1, samples - 1)]
+    for _ in range(40):                                   # golden-section refinement around the sampled maximum
+        a, b = high - 0.618 * (high - low), low + 0.618 * (high - low)
+        if flux(a) > flux(b):
+            high = b
+        else:
+            low = a
+    return max(flux(0.5 * (low + high)), values[k])
+
+
+def throat_mass_flow(fluid, total, blade, channel):
+    """Stator mass flow through the geometric throat of the spline fit at the row pitch (IMPROVEMENTS item 3):
+    (rho V)* x throat width x blade height x blade count. The throat is measured on the final B-spline after the
+    pitch replacement, thickening and control-point edits (``geometry.throat.cascade_throat``)."""
+    from turbo_moc.geometry.throat import cascade_throat
+    width = cascade_throat(blade)["width"]                # mm, in the blade-to-blade section
+    mass_flow = choked_mass_flux(fluid, total) * width * 1e-3 * channel["blade_height"] * 1e-3 * channel["num_blades"]
+    return mass_flow, width
+
+
 def station(name, frame, values, velocity=None, meridional=None, tangential=None):
     angle = degrees(atan2(tangential, meridional)) if velocity else None
     mach = velocity / values["a"] if velocity is not None else 0.0
@@ -66,7 +110,8 @@ def rotor_radii(config):
     return inlet / 1000, outlet / 1000
 
 
-def stator_statistics(project, row, config, data):
+def stator_statistics(project, row, config, data, blade=None):
+    """``blade``: the placed stator blade (``design.blade``); without it no mass flow is given."""
     inputs = config["method_of_characteristics"]
     fluid = jxp.Fluid(project["machine"]["fluid_name"])
     values = inlet_values(inputs)
@@ -92,14 +137,16 @@ def stator_statistics(project, row, config, data):
                    ("Exit velocity [m/s]", speed), ("Exit flow angle [deg]", alpha),
                    ("MoC exit Mach, design target [-]", data["design_Noz_Mach"])]
     channel = config["meridional_channel"]
-    area = None
-    if channel["type"] == "axial":
-        area = pi * ((channel["hub_radius"] + channel["blade_height"]) ** 2 - channel["hub_radius"] ** 2) * 1e-6
-    elif channel["type"] == "radial":
-        area = 2 * pi * channel["outlet_radius"] * channel["blade_height"] * 1e-6
-    mass_flow = exit_state["rho"] * speed * cos(radians(alpha)) * area if area else None
-    if mass_flow:
-        performance.append(("Mass flow, annulus estimate [kg/s]", mass_flow))
+    mass_flow = None
+    if blade is not None and channel["type"] in ("axial", "radial"):
+        mass_flow, width = throat_mass_flow(fluid, total, blade, channel)
+        performance += [("Throat width, spline fit [mm]", width),
+                         ("Mass flow, spline-fit throat [kg/s]", mass_flow)]
+        if "throat_fit_error" in blade:
+            performance.append(("Throat of the spline fit vs MoC [%]", 100 * blade["throat_fit_error"]))
+        if "throat_pitch_moc" in blade:  # Item 5: placed pitch-to-chord differs from the edited blade's natural one
+            performance.append(("Throat-to-pitch, spline fit vs MoC [%]",
+                                100 * (width / float(blade["pitch"]) / blade["throat_pitch_moc"] - 1)))
     return {"total": total, "exit": exit_state, "stations": stations, "performance": performance,
             "mass_flow": mass_flow, "fluid": fluid}
 
@@ -124,7 +171,18 @@ def rotor_statistics(project, row, config, result, stator=None):
         if r1 and specification["type"] == "actual":
             resolved = resolve_speed(specification, r1 * 1000)
             speed, rpm = resolved["U"], resolved["rpm"]
-    beta1, beta2 = radians(result["beta_inlet"]), radians(result["beta_outlet"])
+    # The inlet triangle uses the FLOW angle. For a vortex rotor at unique incidence the stored beta_inlet is the
+    # blade (metal) angle, built at flow angle - incidence (configuration.rotor.vortex_parameters). Geometric
+    # blades (reaction, constant passage) assume ideal flow at the metal angles.
+    metal = float(result["beta_inlet"])
+    if source:
+        flow_angle = float(source["triangle"]["beta_rel_deg"])
+    elif design.get("blade_type", "vortex") == "vortex":
+        # The rotor job stores the incidence it built with (the solved one under incidence_model unique)
+        flow_angle = metal + float(result.get("incidence", design.get("incidence", 0.0)) or 0.0)
+    else:
+        flow_angle = metal
+    beta1, beta2 = radians(flow_angle), radians(result["beta_outlet"])
     w1 = result["M_inlet"] * inlet["a"]
     h0_relative = inlet["h"] + 0.5 * w1 ** 2
     u2 = speed * r2 / r1 if speed is not None else None
@@ -136,12 +194,16 @@ def rotor_statistics(project, row, config, result, stator=None):
     stations = [station("Rotor inlet (1)", "relative", inlet, w1, wm1, wt1),
                 station("Rotor exit (2)", "relative", outlet, w2, wm2, wt2)]
     performance = [("Relative inlet Mach [-]", result["M_inlet"]), ("Relative exit Mach [-]", result["M_outlet"]),
-                   ("Relative inlet angle [deg]", result["beta_inlet"]),
+                   ("Relative inlet flow angle [deg]", flow_angle),
+                   ("Inlet metal angle [deg]", metal),
+                   ("Incidence, flow − metal [deg]", flow_angle - metal),
+                   *([("Unique incidence: Mach on the limiting characteristic [-]", result["unique_incidence"]["M_E"])]
+                     if (result.get("unique_incidence") or {}).get("applied") else []),
                    ("Relative exit angle [deg]", result["beta_outlet"]),
                    # Limit load (Dixon & Hall 3.6): an axially supersonic exit cannot feel the outlet pressure. The CFD
                    # expands further past the TE (blockage, supersonic deviation): keep <= 0.9 (376 cases, 2026-12-02)
                    ("Exit axial Mach, M₂ cos β₂ (keep ≤ 0.9) [-]", result["M_outlet"] * abs(cos(beta2))),
-                   ("Flow turning [deg]", abs(result["beta_inlet"] - result["beta_outlet"])),
+                   ("Flow turning [deg]", abs(flow_angle - result["beta_outlet"])),
                    ("Solidity (chord/pitch) [-]", result.get("solidity", float("nan")))]
     triangles = {"inlet": {"U": None, "W": (wm1, wt1)}, "outlet": {"U": None, "W": (wm2, wt2)}}
     stage = None
@@ -156,7 +218,10 @@ def rotor_statistics(project, row, config, result, stator=None):
         triangles = {"inlet": {"U": speed, "W": (wm1, wt1)}, "outlet": {"U": u2, "W": (wm2, wt2)}}
         if stator is not None:
             total = stator["total"]
-            isentropic = total["h"] - outlet["h"]
+            # Total-to-static isentropic drop from the stage inlet: h00 - h(p2, s00). The rotor inlet entropy is
+            # higher when the coupling carries a stator loss, so h00 - h2 would understate the drop.
+            ideal_exit = state(fluid, jxp.PSmass_INPUTS, outlet["p"], total["s"])
+            isentropic = total["h"] - ideal_exit["h"]
             kinetic = 0.5 * (wm2 ** 2 + vt2 ** 2)
             stage = [("Isentropic drop, total-to-static [kJ/kg]", isentropic / 1e3),
                      ("Specific work [kJ/kg]", work / 1e3),
@@ -165,7 +230,7 @@ def rotor_statistics(project, row, config, result, stator=None):
                      ("Exit kinetic energy fraction [-]", kinetic / isentropic),
                      ("Velocity ratio U₁/c₀ [-]", speed / sqrt(2 * isentropic))]
             if stator["mass_flow"]:
-                stage.append(("Power, annulus estimate [kW]", stator["mass_flow"] * work / 1e3))
+                stage.append(("Power, throat mass flow [kW]", stator["mass_flow"] * work / 1e3))
     return {"stations": stations, "performance": performance, "stage": stage, "triangles": triangles}
 
 
@@ -263,8 +328,58 @@ def triangle_figure(stator_exit, triangles):
     return result
 
 
+STARTING_BAND = 1.05  # +5 % margin band of the paper's starting chart (TurboExpo 2027, Figure 3)
+_STARTING_CURVES = {}
+
+
+def starting_statistics(result):
+    """Kantrowitz starting check of a supersonic vortex rotor (IMPROVEMENTS item 19): rows and the chart data.
+
+    Ratios to the captured inlet width s cos(beta_metal), on the rotor's real-gas relative isentrope
+    (``core.rotor_starting``). Status: "starts" with a margin of at least ``STARTING_BAND``, "marginal" between 1 and
+    the band, "unstarted" below 1."""
+    from turbo_moc.core import rotor_starting as starting
+    check = starting.starting_check(result)
+    mach = float(check["M_inlet"])
+    key = (result["fluid_name"], float(result["P0_rel"]), float(result["T0_rel"]),
+           float(result.get("Q0_rel", float("nan"))), result.get("backend", "HEOS"), round(mach, 3))
+    if key not in _STARTING_CURVES:
+        machs = np.linspace(1.02, max(2.0, mach + 0.3), 25)
+        _STARTING_CURVES[key] = (machs, starting.starting_curves(result, machs))
+    margin = float(check["margin"])
+    status = "starts" if margin >= STARTING_BAND else ("marginal" if margin >= 1.0 else "unstarted")
+    rows = [("Relative inlet Mach [-]", mach), ("Relative axial Mach [-]", check["axial_mach"]),
+            ("Throat ratio, geometric [-]", check["throat_ratio"]),
+            ("Kantrowitz ratio [-]", check["kantrowitz_ratio"]), ("Isentropic ratio [-]", check["isentropic_ratio"]),
+            ("Starting margin, throat / Kantrowitz [-]", margin)]
+    return {"check": check, "rows": rows, "status": status, "curves": _STARTING_CURVES[key]}
+
+
+def starting_figure(starting):
+    """Throat ratio against the relative inlet Mach number: Kantrowitz and isentropic limits, the +5 % band and the
+    design point (the layout of the paper's Figure 3)."""
+    machs, curves = starting["curves"]
+    isentropic, kantrowitz = curves[:, 0], curves[:, 1]
+    check = starting["check"]
+    result = plots.figure("Starting", "Relative inlet Mach number M_rel [-]", "Throat ratio A_t / A_1 [-]")
+    result.update_yaxes(scaleanchor=None)
+    result.add_trace(go.Scatter(x=machs, y=kantrowitz, mode="lines", line=dict(color=plots.EDGE, width=1.8),
+                                name="Kantrowitz (starting)"))
+    result.add_trace(go.Scatter(x=machs, y=STARTING_BAND * kantrowitz, mode="lines", line=dict(width=0),
+                                fill="tonexty", fillcolor="rgba(71,125,179,0.18)",
+                                name=f"+{100 * (STARTING_BAND - 1):.0f} % margin"))
+    result.add_trace(go.Scatter(x=machs, y=isentropic, mode="lines",
+                                line=dict(color=plots.EDGE, width=1.4, dash="dash"), name="Isentropic (started)"))
+    color = {"starts": "#2f6b3f", "marginal": "#b7791f", "unstarted": "#9c3b2e"}[starting["status"]]
+    result.add_trace(go.Scatter(x=[check["M_inlet"]], y=[check["throat_ratio"]], mode="markers",
+                                marker=dict(color=color, size=11, symbol="circle", line=dict(color=plots.EDGE, width=1)),
+                                name="Design"))
+    result.update_layout(showlegend=True, legend=dict(orientation="h", y=-0.22, x=0), margin=dict(l=55, r=15, t=15, b=80))
+    return result
+
+
 def panel(project, registry):
-    cards, stations, notes, statuses = [], [], [], {}
+    cards, stations, notes, statuses, starting = [], [], [], {}, None
     stator, stator_exit, triangles, stage = None, None, None, None
     for row in projects.active_rows(project):
         references = (registry or {}).get(row["id"], {})
@@ -280,7 +395,12 @@ def panel(project, registry):
         statuses[row["role"]] = status
         try:
             if row["role"] == "stator":
-                stator = stator_statistics(project, row, config, result)
+                try:  # The mass flow needs the spline fit at the row pitch (its throat); the rest does not
+                    blade = flow.get_design(config, references.get("nozzle")).blade
+                except (ValueError, OSError, RuntimeError, KeyError) as exc:
+                    blade = None
+                    notes.append(f"{role}: no mass flow until the blade geometry is available ({exc}).")
+                stator = stator_statistics(project, row, config, result, blade)
                 exit_station = stator["stations"][-1]
                 stator_exit = (exit_station["meridional"], exit_station["tangential"])
                 cards.append(card("Stator", "Method of characteristics · absolute frame", stator["performance"],
@@ -305,6 +425,16 @@ def panel(project, registry):
                                       else "constant passage"), geometric_rows(result), status))
                 else:
                     cards.append(card("Rotor", f"Vortex method · {frame}", rotor["performance"], status))
+                    if float(result.get("M_inlet", 0.0)) > 1.0:  # Supersonic inflow: Kantrowitz starting check
+                        try:
+                            starting = starting_statistics(result)
+                            cards.append(card("Rotor starting", "Kantrowitz criterion · real-gas relative isentrope · "
+                                              + {"starts": "starts", "marginal": "starts, margin below 5 %",
+                                                 "unstarted": "does not start"}[starting["status"]],
+                                              starting["rows"], "current" if starting["status"] == "starts"
+                                              else "outdated"))
+                        except (ValueError, RuntimeError, StopIteration) as exc:
+                            notes.append(f"{role}: starting check unavailable ({exc}).")
                 if coupled:
                     stations[-1]["station"] = "Stator exit / rotor inlet (1)"
                     stations += [item for item in rotor["stations"]
@@ -316,7 +446,8 @@ def panel(project, registry):
             notes.append(f"{role}: statistics unavailable ({exc}).")
     if stage:
         overall = "current" if all(value == "current" for value in statuses.values()) else "outdated"
-        cards.append(card("Stage", "Stator + rotor · ideal, isentropic", stage, overall))
+        cards.append(card("Stage", "Stator + rotor · ideal rotor, stator loss from the coupling efficiency only",
+                          stage, overall))
     if not cards:
         return [html.Small(" ".join(notes) or "Compute the blade design to display its statistics.",
                            className="message")]
@@ -332,7 +463,14 @@ def panel(project, registry):
         dcc.Graph(figure=triangle_figure(stator_exit, triangles),
                   config={"displaylogo": False, "displayModeBar": False}, style={"height": "400px"}),
     ], className="stats-card")
-    return [html.Div(cards, className="stats-grid"),
-            html.Section([html.Div(html.H4("Flow stations"), className="stats-card-header"),
-                          html.Div(station_table(stations), className="stats-scroll")], className="stats-card"),
-            html.Div([triangles_card, assumptions], className="stats-columns")]
+    tables = [html.Div(cards, className="stats-grid"),
+              html.Section([html.Div(html.H4("Flow stations"), className="stats-card-header"),
+                            html.Div(station_table(stations), className="stats-scroll")], className="stats-card")]
+    if not starting:
+        return tables + [html.Div([triangles_card, assumptions], className="stats-columns")]
+    chart = html.Section([  # Supersonic rotor: triangles and the starting chart side by side, notes below
+        html.Div(html.H4("Rotor starting (Kantrowitz)"), className="stats-card-header"),
+        dcc.Graph(figure=starting_figure(starting), config={"displaylogo": False, "displayModeBar": False},
+                  style={"height": "400px"}),
+    ], className="stats-card")
+    return tables + [html.Div([triangles_card, chart], className="stats-columns even"), assumptions]

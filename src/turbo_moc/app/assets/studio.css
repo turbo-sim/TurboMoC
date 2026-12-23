@@ -207,6 +207,7 @@ a {color:#376a7d}
 .design-statistics {display:flex;flex-direction:column;gap:12px;padding:4px 0 8px}
 .stats-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;align-items:stretch}
 .stats-columns {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:12px;align-items:stretch}
+.stats-columns.even {grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .stats-card {background:white;border:1px solid #dfe7eb;border-radius:7px;padding:10px 14px;min-width:0}
 .stats-card-header {display:flex;align-items:flex-start;justify-content:space-between;gap:8px;
   border-bottom:1px solid #e4ebee;padding-bottom:8px;margin-bottom:6px}
@@ -229,7 +230,7 @@ a {color:#376a7d}
 .stats-notes {margin:4px 0 0;padding-left:18px;font-size:12px;line-height:1.55;color:#3b5560}
 .stats-notes.warning {color:#9c3b2e}
 .stats-subheader {margin-top:12px}
-@media (max-width: 1100px) {.stats-columns {grid-template-columns:minmax(0,1fr)}}
+@media (max-width: 1100px) {.stats-columns, .stats-columns.even {grid-template-columns:minmax(0,1fr)}}
 .cad-actions {display:flex;align-items:center;gap:12px;margin:6px 0 10px}
 .cad-actions small {color:#6b7f87}
 .cad-links {display:flex;flex-wrap:wrap;gap:8px 16px;margin:8px 0;font-size:12px}

@@ -225,9 +225,21 @@ def design_rotor_only(source, workflow):
     outlet = workflow.get("outlet_pressure") or exit_pressure(fluid, inflow, settings.get("M_outlet", inflow["M"]))
     built = rotor(source, settings, inflow, None, 0.5 * float(workflow.get("axial_gap_mm", 10.0)))
     if workflow.get("unique_incidence"):
-        from turbo_moc.core.rotor_starting import unique_incidence
+        # The paper's model (core.unique_incidence: LE ellipse, Moeckel stand-off at the local Mach), not the simpler
+        # phi_E = 0 form of rotor_starting (Andrea, 2026-12-23)
+        from turbo_moc.core import unique_incidence as ui
+        from turbo_moc.core.rotor_starting import relative_isentrope
         blade = dict(built["blade"], P0_rel=inflow["P0_rel"], T0_rel=inflow["T0_rel"], Q0_rel=inflow["Q0_rel"])
-        incidence = unique_incidence(blade, inflow["M"])
+        r_s, ratio = ui.leading_edge(blade, settings.get("le_ellipse_ratio"),
+                                     wedge=settings.get("le_wedge_half_angle") is not None)
+        curve = ui.isentrope_curve(relative_isentrope(blade["fluid_name"], blade["P0_rel"], blade["T0_rel"],
+                                                      blade["Q0_rel"], blade.get("backend", "HEOS")))
+        solution = ui.solve(curve, inflow["M"], float(blade["beta_inlet"]), r_s, ratio=ratio)
+        if solution is None:
+            raise ValueError("No unique incidence: the axial inflow is supersonic or the passage cannot pass the flow.")
+        incidence = {"beta_inlet": solution["beta"], "incidence": solution["beta"] - float(blade["beta_inlet"]),
+                     "M_E": solution["ME"], "phi_E": solution["phiE"], "r_s": r_s, "ellipse_ratio": ratio,
+                     "model": "TurboExpo 2027 (Starken/Bufi, Moeckel stand-off at the local Mach)"}
         inflow = dict(inflow, beta=incidence["beta_inlet"], design_beta=inflow["beta"], unique_incidence=incidence,
                       axial_mach=inflow["M"] * np.cos(np.radians(incidence["beta_inlet"])))
     return {"stator": {"config": config, "nozzle": nozzle}, "rotor": built, "relative_inflow": inflow,

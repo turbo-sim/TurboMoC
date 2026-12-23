@@ -66,7 +66,7 @@ def highlights(results, lookup):
     flow, flow_moc = lookup["Mass flow rate, full annulus"][2:4]
     eta, eta_moc = lookup["Efficiency, total-to-static"][2:4]
     items = [
-        f"Mass flow {flow:.3f} kg/s, {100 * (flow - flow_moc) / flow_moc:+.1f} % against the MoC annulus estimate; "
+        f"Mass flow {flow:.3f} kg/s, {100 * (flow - flow_moc) / flow_moc:+.1f} % against the MoC design mass flow; "
         f"the stator is choked and sets it.",
         f"Stator exit: M = {exit_['M']:.3f} (design {design_exit['M']:.3f}) and α = {exit_['alpha']:.1f}° "
         f"(design {design_exit['angle']:.1f}°), at {exit_['p'] / 1e3:.1f} kPa against {design_exit['p'] / 1e3:.1f} kPa "
@@ -163,6 +163,12 @@ def design_conditions(results, figures):
                                 "blade (unique incidence)" if check["axial_mach"] < 1 else
                                 f"{check['axial_mach']:.3f}: supersonic, no unique incidence"],
         ["Rotor inlet, design", f"M_rel = {check['M_inlet']:.3f}, β = {check['beta_inlet']:.2f}°"],
+        *([["Design incidence", (f"{check['design_incidence']:+.2f}°, unique-incidence model (inflow "
+                                 f"{check['beta_inlet'] + check['design_incidence']:.2f}° on the blade at "
+                                 f"{check['beta_inlet']:.2f}°, M_E = {check['unique_mach_E']:.3f})"
+                                 if check.get("incidence_model") == "unique"
+                                 else f"{check['design_incidence']:+.2f}°, manual")]]
+          if "design_incidence" in check else []),
         ["Rotor inlet, CFD", f"M_rel = {rotor_in['M_rel']:.3f}, β = {rotor_in['beta']:.2f}° "
                              f"(mass average, rotor side of the mixing plane)"],
         ["Incidence, CFD − design", f"{incidence:+.2f}°"],

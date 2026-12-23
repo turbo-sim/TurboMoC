@@ -89,7 +89,8 @@ def prepare(workflow, output_dir):
         print("    blade counts:", {row["id"]: row["geometry"]["meridional_channel"]["num_blades"]
                                     for row in project["rows"]})
         registry = {}
-    run_jobs(project, ("nozzle", "reference", "volume"), uuid4().hex, registry)
+    sizing = run_jobs(project, ("nozzle", "reference", "volume"), uuid4().hex, registry)
+    check_natural_pitch(project, registry, sizing)
     data, _ = project_export.build_archive(project, registry)
     mesh_dir = output_dir / "mesh"
     mesh_dir.mkdir(parents=True, exist_ok=True)
@@ -97,6 +98,22 @@ def prepare(workflow, output_dir):
         archive.extractall(mesh_dir)
     (output_dir / "project.yaml").write_text(yaml.safe_dump(project, sort_keys=False), encoding="utf-8")
     return project, registry
+
+
+def check_natural_pitch(project, registry, sizing):
+    """Report each row's placed pitch against the natural pitch of its (edited) blade; warn beyond 1 %
+    (IMPROVEMENTS item 5: a fixed chord after control-point edits opened the w400n100 throat by 29 %)."""
+    from turbo_moc.app import blade_counts
+    from turbo_moc.app import workflow as flow
+    results = {}
+    for row_id, natural in sizing.items():
+        config = flow.resolved_configuration(project, row_id, registry)
+        result = blade_counts.check_pitch(row_id, config, natural)
+        if result is not None:
+            print(f"    {row_id}: {result['num_blades']} blades, natural {result['natural_num_blades']:.3f} "
+                  f"(pitch {100 * result['deviation']:+.2f}% from natural)")
+            results[row_id] = result
+    return results
 
 
 def registry_from_jobs(jobs_dir):
@@ -117,7 +134,8 @@ def operating_point(project, registry):
     configs = {row: flow.resolved_configuration(project, row, registry) for row in ROWS}
     nozzle = flow.load_nozzle(registry["stator_1"]["nozzle"], configs["stator_1"])
     rotor_result = flow.load_nozzle(registry["rotor_1"]["nozzle"], configs["rotor_1"])
-    stator = statistics.stator_statistics(project, rows["stator_1"], configs["stator_1"], nozzle)
+    blade = flow.get_design(configs["stator_1"], registry["stator_1"]["nozzle"]).blade  # mass flow at its throat
+    stator = statistics.stator_statistics(project, rows["stator_1"], configs["stator_1"], nozzle, blade)
     rotor = statistics.rotor_statistics(project, rows["rotor_1"], configs["rotor_1"], rotor_result, stator)
     exit_station = next(item for item in rotor["stations"] if item["station"].startswith("Rotor exit"))
     source = configs["rotor_1"].get("rotor_source")

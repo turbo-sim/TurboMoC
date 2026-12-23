@@ -343,7 +343,13 @@ GEOMETRIC_BLADES = {"reaction", "constant_passage"}
 FLOW_FREE_BLADES = set()
 
 
+INCIDENCE_OPTIONS = [{"label": "Manual", "value": "manual"},
+                     {"label": "Unique incidence", "value": "unique"}]
+
+
 def blade_field_visible(kind, name):
+    if name == "incidence_model":  # The paper's unique-incidence model is built for the vortex blade
+        return kind == "vortex"
     used = BLADE_FIELDS.get(kind)
     if used is not None:
         return name in used
@@ -355,10 +361,23 @@ def rotor_blade_fields(design, row_id):
     kind = design.get("blade_type", "vortex")
     skip = {*ROTOR_INLET_FIELDS, *INLET_FIELDS, "outlet_condition", "p_back", "M_outlet", "degree_of_reaction", "blade_type",
             "reaction", "constant_passage"}
-    return [html.Div(controls({name: value}, "rotor_design", row_id),
-                     id={"type": "rotor-field", "row": row_id, "field": name},
-                     style={} if blade_field_visible(kind, name) else {"display": "none"})
-            for name, value in design.items() if name not in skip]
+    fields = [html.Div(controls({name: value}, "rotor_design", row_id),
+                       id={"type": "rotor-field", "row": row_id, "field": name},
+                       style={} if blade_field_visible(kind, name) else {"display": "none"})
+              for name, value in design.items() if name not in skip | {"incidence_model"}]
+    # Incidence model (IMPROVEMENTS item 19): manual (default, the number) or unique (solved by the rotor job)
+    selector = html.Div(html.Label([html.Span("Incidence model"), dcc.Dropdown(
+        id={"type": "parameter", "row": row_id, "path": "rotor_design.incidence_model"}, options=INCIDENCE_OPTIONS,
+        value=design.get("incidence_model", "manual"), clearable=False, searchable=False)],
+        title="Unique: the rotor job builds the blade at the angle whose unique incidence equals the design inflow "
+              "angle (TurboExpo 2027 model: LE ellipse, Moeckel bow-shock stand-off at the local Mach number). The "
+              "manual incidence is then ignored. Needs a supersonic inflow with a subsonic axial component; "
+              "otherwise the job warns and uses zero incidence.", className="control"),
+        id={"type": "rotor-field", "row": row_id, "field": "incidence_model"},
+        style={} if blade_field_visible(kind, "incidence_model") else {"display": "none"})
+    index = next((i for i, name in enumerate(n for n in design if n not in skip | {"incidence_model"})
+                  if name == "incidence"), len(fields))
+    return fields[:index] + [selector] + fields[index:]
 
 
 def flow_group(component, row_id, kind, part):

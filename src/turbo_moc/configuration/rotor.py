@@ -23,7 +23,9 @@ ROTOR_OPTIONAL = {"le_ellipse_ratio", "te_ellipse_ratio", "te_thickness_ratio", 
                   "blade_type", "impulse_thickness", "section_profiles",  # section_profiles: 3D section-wise blades (meshing.section_morph)
                   "reaction", "constant_passage",
                   "flare",  # Span-flared outlet transition (core.vortex_blade_flared): the channel's {ratio, end[, start]}
-                  "degree_of_reaction"}  # Target for outlet_condition "reaction" (coupled inlet only)
+                  "degree_of_reaction",  # Target for outlet_condition "reaction" (coupled inlet only)
+                  "incidence_model"}  # "manual" (default: the number in incidence) or "unique" (IMPROVEMENTS item 19)
+INCIDENCE_MODELS = ("manual", "unique")
 # blade_type "impulse_constant_passage" swaps the vortex geometry for the matched Baines baseline (core.impulse_blade).
 BLADE_TYPES = ("vortex", "impulse_constant_passage", "impulse_thin_arc", "vortex_straight_transition", "vortex_arc_transition")  # last: vortex arcs, no MoC transitions (core.impulse_blade)
 # Geometry-only blades (core.reaction_blade): built from geometric inputs alone, no vortex solve or supersonic inlet.
@@ -82,7 +84,12 @@ def normalize_rotor_geometry(geometry):
                         field in values for field in INLET_FIELDS):
                     continue
                 values.setdefault(key, deepcopy(value))
-    with_geometric_defaults(result.get("rotor_design"))
+    design = result.get("rotor_design")
+    if isinstance(design, dict) and design.get("incidence") == "unique":  # YAML shorthand for the model choice
+        design["incidence_model"], design["incidence"] = "unique", 0.0
+    if isinstance(design, dict) and design.get("incidence_model") == "manual":  # The default, stored as absent
+        design.pop("incidence_model")
+    with_geometric_defaults(design)
     meridional_channel = result.get("meridional_channel", {})
     if isinstance(meridional_channel, dict) and meridional_channel.get("type") == "axial":
         if "axial_interspace_mm" not in result:
@@ -165,6 +172,11 @@ def validate_rotor_configuration(config):
     _finite(design["p_back"], "rotor_design.p_back", minimum=0, strict=True)
     if abs(design["beta_inlet"]) >= 90:
         raise ValueError("rotor_design.beta_inlet must be strictly between -90 and 90 degrees.")
+    model = design.get("incidence_model", "manual")
+    if model not in INCIDENCE_MODELS:
+        raise ValueError(f"rotor_design.incidence_model must be one of {INCIDENCE_MODELS}.")
+    if model == "unique" and (geometric or design.get("blade_type", "vortex") != "vortex"):
+        raise ValueError("rotor_design.incidence_model unique needs a vortex blade (blade_type vortex).")
     _finite(design["incidence"], "rotor_design.incidence")
     if abs(design["incidence"]) >= 30:
         raise ValueError("rotor_design.incidence must be strictly between -30 and 30 degrees.")
@@ -207,6 +219,7 @@ def vortex_parameters(inputs):
     arriving at ``beta_inlet`` is the one this blade swallows.
     """
     result = deepcopy(inputs)
+    result.pop("incidence_model", None)  # Resolved by the rotor job (core.unique_incidence.solve_blade_incidence)
     result["beta_inlet"] = result["beta_inlet"] - result.pop("incidence", 0.0)
     condition = result.pop("outlet_condition", "mach")
     back_pressure = result.pop("p_back", None)

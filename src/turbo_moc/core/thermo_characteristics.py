@@ -65,9 +65,10 @@ def jax_solve_critical_state(fluid, h0, s0, mach_tol=0.05):
 
     lower = 0.05 * P0_guess
     # Liquid/two-phase isentropes cannot be evaluated below the triple point.
-    triple_liquid = fluid.fluid.triple_point_liquid
-    triple_vapor = fluid.fluid.triple_point_vapor
-    if triple_liquid.s <= s0 <= triple_vapor.s:
+    # Pseudo-pure mixtures (Air) have no triple point in jaxprop: no liquid branch to guard (as core.coupling)
+    triple_liquid = getattr(fluid.fluid, "triple_point_liquid", None)
+    triple_vapor = getattr(fluid.fluid, "triple_point_vapor", None)
+    if triple_liquid is not None and triple_vapor is not None and triple_liquid.s <= s0 <= triple_vapor.s:
         lower = max(lower, triple_liquid.p * (1.0 + 1e-6))
     upper = 0.999 * P0_guess
 

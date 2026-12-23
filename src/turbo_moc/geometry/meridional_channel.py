@@ -432,6 +432,8 @@ def scale_blade(blade, scale, origin):
         "axial_chord_divergent",
         "r_trailing",
         "natural_pitch",
+        "throat_moc",
+        "throat_fitted",
     ):
         if name in result:
             result[name] *= scale

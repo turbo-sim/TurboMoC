@@ -100,7 +100,9 @@ def kantrowitz_ratio(isentrope, mach):
 
     grid = np.linspace(0.05 * v1, 0.998 * v1, 120)
     values = [safe_momentum(v) for v in grid]
-    k = next(i for i in range(len(grid) - 1) if values[i] * values[i + 1] < 0)
+    # The physical (weak) shock is the root closest to v1. Two-phase inlets can also show spurious roots near the
+    # liquid density at small v2 (wet cyclopentane, quality 0.09: v2/v1 = 0.08 and 0.09 at M 1.06, 2026-12-23).
+    k = max(i for i in range(len(grid) - 1) if values[i] * values[i + 1] < 0)
     v2 = brentq(momentum, grid[k], grid[k + 1])
     behind = Isentrope(fluid, isentrope.h0, float(downstream(v2).s), minimum_temperature(fluid.name))
     return rho1 * v1 / behind.flux(behind.v_star)
