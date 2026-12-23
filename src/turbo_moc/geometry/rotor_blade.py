@@ -85,100 +85,19 @@ def _section_splines(result, points):
     return [body, cut]
 
 
-def _midpoint_guides(contour):
-    """Three interior slice midpoints, avoiding the rounded blade extremities."""
-    top, bottom = contour[:, 1].max(), contour[:, 1].min()
-    y = top + np.array([.1, .5, .9]) * (bottom - top)
-    a, b = contour[:-1], contour[1:]
-    dy = b[:, 1] - a[:, 1]
-    transverse = np.abs(dy) > 1e-12
-    a, b, dy = a[transverse], b[transverse], dy[transverse]
-    fraction = (y[:, None] - a[None, :, 1]) / dy[None, :]
-    valid = (fraction >= -1e-10) & (fraction <= 1 + 1e-10)
-    crossings = a[None, :, 0] + fraction * (b - a)[None, :, 0]
-    left = np.min(np.where(valid, crossings, np.inf), axis=1)
-    right = np.max(np.where(valid, crossings, -np.inf), axis=1)
-    if not np.isfinite([left, right]).all():
-        raise ValueError("Could not construct vortex blade midpoint guides.")
-    return np.column_stack(((left + right) / 2, y))
-
-
-def _bezier_reference(contour, beta_in, beta_out, count):
-    """One flow-aligned cubic, guided by the 10/50/90% chord midpoints.
-
-    Solve two handle lengths to pass through the middle guide at t=0.5.
-    Positive, downstream-ordered control points prevent folding. Parallel or
-    incompatible directions use short conservative handles instead; the middle
-    guide then becomes an approximate target. No iterative curve fitting.
-    """
-    guides = _midpoint_guides(contour)
-    start, middle, end = guides
-    incoming, outgoing = planar.metal_direction(beta_in), planar.metal_direction(beta_out)
-    matrix = np.column_stack((incoming, -outgoing))
-    rhs = (8 / 3) * (middle - (start + end) / 2)
-    downstream = start[1] - end[1]
-    handles = None
-    if np.linalg.cond(matrix) < 1e8:
-        candidate = np.linalg.solve(matrix, rhs)
-        axial_travel = -candidate @ np.array([incoming[1], outgoing[1]])
-        if np.all(candidate > 0) and axial_travel < downstream:
-            handles = candidate
-    if handles is None:
-        handles = np.full(2, .25 * np.linalg.norm(end - start))
-        axial_travel = -handles @ np.array([incoming[1], outgoing[1]])
-        if axial_travel > .9 * downstream:
-            handles *= .9 * downstream / axial_travel
-    controls = np.array([start, start + handles[0] * incoming,
-                         end - handles[1] * outgoing, end])
-    spline = BSpline([0, 0, 0, 0, 1, 1, 1, 1], controls, 3)
-    return spline(np.linspace(0, 1, count)), spline, guides
-
-
-def _flow_domain(blade, settings):
-    """Build rotor periodics using the shared inlet/outlet extension controls."""
-    settings = to_flat(settings)
-    options = planar.validate_flow_domain_settings({
-        key: settings[key] for key in planar.DEFAULTS if key in settings
-    })
-    count = options["num_points"]
-    contour = planar.blade_contour(blade)
-    chord = np.ptp(contour[:, 1])
-    beta_in, beta_out = blade["metal_angle_in"], blade["metal_angle_out"]
-    middle, middle_spline, guides = _bezier_reference(contour, beta_in, beta_out, count)
-    # Caps remain beyond the FULL blade despite the interior cubic anchors.
-    extents = np.array([settings["inlet_chords"], settings["outlet_chords"]]) * chord
-    if not np.isfinite(extents).all() or min(extents) <= 0:
-        raise ValueError("Flow-domain inlet_chords and outlet_chords must be positive.")
-    inlet_y = contour[:, 1].max() + extents[0]
-    outlet_y = contour[:, 1].min() - extents[1]
-    upstream = inlet_y - middle[0, 1]
-    downstream = middle[-1, 1] - outlet_y
-    if not np.isfinite([upstream, downstream]).all() or min(upstream, downstream) <= 0:
-        raise ValueError("Flow-domain inlet_chords and outlet_chords must be positive.")
-    inlet_point = middle[0] + [-.5 * upstream * np.tan(np.deg2rad(beta_in)), upstream]
-    outlet_point = middle[-1] + [.5 * downstream * np.tan(np.deg2rad(beta_out)), -downstream]
-    inlet, inlet_cp, inlet_spline = planar.extension_curve(
-        inlet_point, middle[0], [0., -1.], planar.metal_direction(beta_in),
-        upstream * options["inlet_axial_tangent"], upstream * options["inlet_blade_tangent"], count,
-        kind=options["inlet_extension_type"], side="inlet")
-    outlet, outlet_cp, outlet_spline = planar.extension_curve(
-        middle[-1], outlet_point, planar.metal_direction(beta_out), [0., -1.],
-        downstream * options["outlet_blade_tangent"], downstream * options["outlet_axial_tangent"], count,
-        kind=options["outlet_extension_type"], side="outlet")
-    reference = np.vstack((inlet, middle[1:], outlet[1:]))
-    domain = planar._domain(reference, blade["pitch"]) | {
-        "blade_reference": middle, "blade_reference_spline": middle_spline,
-        "blade_reference_guides": guides,
-        "inlet_extension": inlet, "outlet_extension": outlet,
-        "inlet_control_points": inlet_cp, "outlet_control_points": outlet_cp,
-        "inlet_spline": inlet_spline, "outlet_spline": outlet_spline,
-        "reference_spline_names": ["inlet_spline", "blade_reference_spline", "outlet_spline"],
-        "reference_sample_counts": [count, count, count],
-    }
-    mode, shift = settings.get("domain_shift_mode", "auto"), settings.get("domain_shift", 0.)
-    planar.validate_domain_shift(mode, shift)
-    return (planar.auto_center_flow_domain(blade, domain) if mode == "auto"
-            else planar.apply_domain_shift(blade, domain, shift))
+def _flow_domain(blade, settings, *, section_scales=None, max_inlet_lead_mm=None):
+    """Build rotor curvilinear periodics using the shared flow-domain engine."""
+    flat = to_flat(settings)
+    smooth = {key: flat[key] for key in planar.DEFAULTS if key in flat}
+    return planar.generate_flow_domain(
+        blade,
+        inlet_chords=flat["inlet_chords"],
+        outlet_chords=flat["outlet_chords"],
+        smooth=smooth,
+        periodic_method=flat.get("periodic_method", "curvature"),
+        section_scales=section_scales,
+        max_inlet_lead_mm=max_inlet_lead_mm,
+    )
 
 
 def build_rotor_design(rotor_result, config):
@@ -225,9 +144,18 @@ def build_rotor_design(rotor_result, config):
         "metal_angle_in": float(rotor_result["beta_inlet"]),
         "metal_angle_out": float(rotor_result["beta_outlet"]),
     }
-    curves = _flow_domain(blade, config["flow_domain"])
-    curves.update(blade_curve=planar.xy(blade["blade_curve"]), trailing_edge=np.empty((0, 2)))
     assembly = config.get("assembly", {})
+    interfaces = assembly.get("interfaces") or {}
+    section_scales = (
+        None if getattr(mapping, "is_linear", False)
+        else tuple(float(mapping.section_scale(e)) for e in (0.0, 0.5, 1.0))
+    )
+    max_inlet_lead_mm = 0.0 if "inlet" in interfaces else None
+    curves = _flow_domain(
+        blade, config["flow_domain"],
+        section_scales=section_scales, max_inlet_lead_mm=max_inlet_lead_mm,
+    )
+    curves.update(blade_curve=planar.xy(blade["blade_curve"]), trailing_edge=np.empty((0, 2)))
     curves = apply_interfaces(mapping, blade, curves, assembly, config["flow_domain"], .5)
     require_containment(blade, curves)
     design = Design(mapping, blade, curves, assembly, config["flow_domain"])

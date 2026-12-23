@@ -162,20 +162,28 @@ A triangle becomes a prism in the same way. NumPy broadcasting creates connectiv
 
 For the exterior-face audit, cell face-node patterns are gathered into arrays. Sorting each face's node IDs provides an orientation-independent key. A key appearing once identifies an exterior face; twice identifies an interior face. The audit checks that exterior faces are partitioned into the seven expected patches and oriented outward. This validates export topology; it is separate from geometric quality.
 
-## V2's one-time passage placement
+## Selectable 3D deformation operators (`mesh.numerics.deformation_method`)
 
-V1 fits and optimizes the passage repeatedly while constructing span sections. V2 fits once and performs auto-centering once at $\eta=1/2$. Write the reference centerline as $\mathbf c_{\rm ref}=\mathbf c_0+\boldsymbol\Delta$, where $\boldsymbol\Delta=(\Delta_x,0)$ is that reference translation. V2 uses
+`CoreDeformation` in `src/turbo_moc/meshing/mesh_3d.py` dispatches on `mesh.numerics.deformation_method` (implemented in `deformation.py` and `wall_sliding.py`):
+
+1. **`elastic` (default):** Collar-stiffened P1 plane-strain linear elasticity ($\nu = 0.45$, smooth $4:1$ Young's-modulus ramp over $0.5\,p_{\rm ref}$ around the protected inflation collar). On single-row passages, `periodic_right` DOFs are algebraically tied to `periodic_left` (`u_slave == u_master`, keeping `q_slave - q_master == [P, 0]` to machine precision) so the periodic surface and core co-deform to minimum elastic energy; stator blades with analytic cubic B-spline + circular TE CAD also solve a coupled tangential wall-node slide along the exact contour (`~1e-13 mm` fidelity, zero blade geometry change) to relieve throat shear. Shared-interface rows (`sliding_boundaries`) and section-wise morphed blades use pinned-boundary P1 elasticity with tangential cap sliding.
+2. **`rbf_tps`:** Global thin-plate spline radial basis function interpolation ($\phi(\rho) = \rho^2 \log\rho$ + affine tail) driven by outer-boundary and collar-front control nodes over a `periodic_guide` background transport, with memory-bounded chunked evaluation on fine grids.
+3. **`harmonic` (legacy):** The original $1/\|e\|^2$ scalar graph Laplacian retained for strict backward compatibility.
+
+All three methods factor their operator once at the reference span and reuse it across every spanwise station, checking section convexity, exact periodic correspondence, positive volume Jacobians, and SICN independently.
+
+## One-time curvilinear passage construction
+
+The blade fit and curvilinear periodic centerline $\mathbf c_{\rm ref}$ (`periodic_method`: `curvature` or `euclidean`) are computed once at reference span — jointly span-aware across `(hub, midspan, tip)` when $a(\eta) \neq 1$. Across span,
 
 $$
-\mathbf c_\eta=a(\eta)(\mathbf c_{\rm ref}-\boldsymbol\Delta)+\boldsymbol\Delta,
+\mathbf c_\eta=a(\eta)\mathbf c_{\rm ref},
 \qquad
 \mathbf c_\eta^\pm=\mathbf c_\eta
  \pm\left(\frac{\pi R_{\rm ref}}{N_{\rm blades}},0\right).
 $$
 
-It scales the underlying shape/chord, retains the reference translation in q-space, and preserves the fixed pitch $2\pi R_{\rm ref}/N_{\rm blades}$. The translation is not reoptimized and does not scale with span.
-
-This deliberately changes V1's per-span placement policy. V2 checks blade containment at endpoint and sweep/preview stations and rejects inadmissible sections; it does not silently fall back to per-span auto-centering. The construction uses general hub/shroud curves for axial, radial, and curved channels. Continuous-span collision proofs and automated repair remain future work.
+It scales the underlying centerline shape/chord while preserving the fixed angular pitch $2\pi R_{\rm ref}/N_{\rm blades}$, without rigid pitchwise shift optimization. Blade containment is checked at endpoint and sweep/preview stations and inadmissible sections are rejected.
 
 ## Displayed quality definitions
 

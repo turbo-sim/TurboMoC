@@ -205,7 +205,7 @@ def preview_geometry(design, *, span_sections=9, curve_points=180, subdivisions=
         surfaces[name] = _display_surface(design, parameters, triangles, subdivisions)
     result = {"section": section_data(design), "surfaces": surfaces,
               "is_linear": mapping.is_linear, "pitch_mm": mapping.pitch,
-              "shift_mm": design.curves["shift_mm"]}
+              "periodic_method": design.curves.get("periodic_method", "curvature")}
     if not mapping.is_linear:
         result.update(num_blades=mapping.num_blades, reference_radius_mm=mapping.reference_radius)
     return result

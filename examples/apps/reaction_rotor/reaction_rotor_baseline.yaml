@@ -40,8 +40,7 @@ rows:
       num_curve_points: 500
       control_point_offsets: {}
     flow_domain:
-      domain_shift_mode: auto
-      domain_shift_value: 0.0
+      periodic_method: curvature
       number_of_points: 120
       inlet:
         extension_type: bspline
@@ -128,8 +127,7 @@ rows:
       num_blades: 24
     parametrization_type: vortex
     flow_domain:
-      domain_shift_mode: auto
-      domain_shift_value: 0.0
+      periodic_method: curvature
       number_of_points: 120
       inlet:
         extension_type: bspline

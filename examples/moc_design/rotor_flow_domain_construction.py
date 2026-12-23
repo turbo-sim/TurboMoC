@@ -86,7 +86,6 @@ def main():
     blade, curves = design.blade, design.curves
     contour = planar.blade_contour(blade)
     middle = curves["blade_reference"]
-    guides = curves["blade_reference_guides"]
     chord, pitch = np.ptp(contour[:, 1]), blade["pitch"]
 
     fig, axes = plt.subplots(1, 2, figsize=FIGURE_SIZE, layout="constrained")
@@ -96,15 +95,13 @@ def main():
         points = spline(np.linspace(0, 1, CURVE_SAMPLES))
         plot(ax, points, color=color, lw=2, label=label)
         plot(ax, points[[0, -1]], "o", color=color, ms=3)
-    plot(ax, middle, "k--", lw=1, label="Bezier reference")
-    plot(ax, guides, "ko", ms=3, label="10/50/90% guides")
+    plot(ax, middle, "k--", lw=1, label=f"Curvilinear periodic ({curves['periodic_method']})")
     finish(ax, "Blade construction (flow left to right)")
     ax.legend(fontsize=7, loc="best")
 
     ax = axes[1]
     ax.fill(*display(contour).T, color="0.85")
     draw_domain(ax, curves, pitch, controls=SHOW_CONTROL_POINTS)
-    plot(ax, guides, "ko", ms=3, label="Midpoint guides")
     plot(ax, middle[[0, -1]], "o", color="magenta", ms=4, label="Extension joins")
     finish(ax, "Domain: dashed periodics at ± pitch/2")
     ax.legend(fontsize=7, loc="best")
@@ -119,11 +116,11 @@ def main():
         half_width = ZOOM_CHORD_FRACTION * chord
         ax.set_xlim(x - half_width, x + half_width)
         ax.set_ylim(y - half_width, y + half_width)
-        finish(ax, f"{name} extension/Bezier join")
+        finish(ax, f"{name} extension/spline join")
 
     clearance = planar.assess_clearance(blade, curves)
-    print(f"Chord: {chord:.3f} mm; pitch: {pitch:.3f} mm; reference shift: {curves['shift_mm']:.3f} mm")
-    print(f"Minimum clearance: {clearance['minimum_clearance']:.3f} mm; blade contained: {clearance['contained']}")
+    print(f"Chord: {chord:.3f} mm; pitch: {pitch:.3f} mm; periodic_method: {curves['periodic_method']}")
+    print(f"Clearance L/R: {clearance['left_clearance']:.3f} / {clearance['right_clearance']:.3f} mm; contained: {clearance['contained']}")
     if SAVE_FIGURES:
         OUTDIR.mkdir(parents=True, exist_ok=True)
         for name, figure in (("rotor_construction", fig), ("rotor_join_diagnostics", detail)):

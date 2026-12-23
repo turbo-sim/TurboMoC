@@ -64,7 +64,7 @@ def keys(config, nozzle_reference=None):
         "method_of_characteristics", "blade_geometry", "rotor_design", "rotor_source",
         "flow_domain", "meridional_channel", "assembly") if n in config}
     numerics = {k: v for k, v in config["mesh"]["numerics"].items()
-                if k not in ("span_layers", "span_stretch", "verbosity", "terminal_output")}
+                if k not in ("span_layers", "span_stretch", "deformation_method", "verbosity", "terminal_output")}
     # A fresh Compute MoC action must invalidate its downstream geometry even
     # when the input settings match a previous solve. Identify the explicitly
     # selected job, rather than searching for a saved nozzle with those inputs.
@@ -75,7 +75,8 @@ def keys(config, nozzle_reference=None):
     cgns = {k: v for k, v in config["mesh"]["cgns"].items() if k != "enabled"}
     reference = digest([geometry, numerics, cgns, config["mesh"].get("nozzle")])
     volume = digest([reference, config["mesh"]["numerics"]["span_layers"],
-                     config["mesh"]["numerics"]["span_stretch"]])
+                     config["mesh"]["numerics"]["span_stretch"],
+                     config["mesh"]["numerics"].get("deformation_method", "elastic")])
     # Retain the original stage name in saved references; for a rotor this
     # stage contains its vortex solution, not a fictitious nozzle computation.
     cad = digest([geometry, config["mesh"].get("cad"), config["mesh"].get("nozzle")])

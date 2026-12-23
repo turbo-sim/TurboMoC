@@ -190,7 +190,7 @@ def _run_job(request_path, request):
                             progress=meshing_progress)
             result = {"reference": handle, "summary": summary, "export": summary["export"]}
         elif action == "reference":
-            progress("Fit/reference geometry (one placement search)", 0.02)
+            progress("Build reference geometry and curvilinear passage", 0.02)
             design = flow.get_design(config, refs["nozzle"])
             summary = mesh.reference_mesh(design, config, folder, progress=meshing_progress)
             output = mesh.export_reference_mesh(folder, config, folder, progress=cgns_progress)

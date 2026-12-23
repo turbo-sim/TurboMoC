@@ -63,7 +63,7 @@ class Design:
         if np.any(offset):
             blade = scale_blade(blade, 1.0, -offset)  # (p - origin) * 1: a pure translation by +offset
         blade["pitch"] = self.meridional_channel.pitch
-        shift = np.array([self.curves["shift_mm"], 0.0])
+        shift = np.array([self.curves.get("shift_mm", 0.0), 0.0])
         curves = dict(self.curves)
         # Unshift the centerline before scaling, then restore the ONE physical
         # reference-plane shift. Scaling both periodic sides directly would
@@ -119,6 +119,7 @@ def build_design(nozzle, config, *, definition=None, template=None):
     if blade_self_intersects(template):
         raise ValueError("The stator blade outline crosses itself (high exit angle): raise "
                          "blade_geometry.inlet_opening_ratio, e.g. to 1.6-2.")
+    assembly = config.get("assembly", {})
     if config["meridional_channel"]["type"] == "linear" and definition is None:
         meridional_channel, blade, curves = build_linear_section(nozzle, to_shared(config), template)
     else:
@@ -126,9 +127,8 @@ def build_design(nozzle, config, *, definition=None, template=None):
             definition or geometry_from_machine(config["meridional_channel"])
         )
         blade, curves = meridional_geometry.build_section(
-            nozzle, to_shared(config), meridional_channel, template=template
+            nozzle, to_shared(config), meridional_channel, template=template, assembly=assembly
         )
-    assembly = config.get("assembly", {})
     settings = config["flow_domain"]
     curves = apply_interfaces(meridional_channel, blade, curves, assembly, settings, .5)
     require_containment(blade, curves)

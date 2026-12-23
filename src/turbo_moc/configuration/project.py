@@ -133,6 +133,7 @@ def normalize_project(config):
                 if isinstance(row.get("mesh"), dict):
                     if isinstance(row["mesh"].get("numerics"), dict):
                         row["mesh"]["numerics"].setdefault("recombine_minimum_quality", 0.1)
+                        row["mesh"]["numerics"].setdefault("deformation_method", "elastic")
                     view = row["mesh"].setdefault("visualization", {})
                     for name, value in VIEW_DEFAULTS.items():
                         view.setdefault(name, value)
@@ -309,8 +310,7 @@ _DEFAULT_STATOR_ROW = {'id': 'stator_1',
                                  'n_cp': 30,
                                  'num_baseline_points': 500,
                                  'num_curve_points': 500},
-              'flow_domain': {'domain_shift_mode': 'auto',
-                              'domain_shift_value': 0.0,
+              'flow_domain': {'periodic_method': 'curvature',
                               'number_of_points': 120,
                               'inlet': {'extension_type': 'bspline',
                                         'extension_length': 1.5,
@@ -336,7 +336,8 @@ _DEFAULT_STATOR_ROW = {'id': 'stator_1',
                                             'growth_ratio': 1.2,
                                             'thickness': 1.0},
                        'span_layers': 25,
-                       'span_stretch': 1.5},
+                       'span_stretch': 1.5,
+                       'deformation_method': 'elastic'},
           'matplotlib': {'num_blades': 3,
                          'annotate_boundaries': True,
                          'mesh_color': 'orange',

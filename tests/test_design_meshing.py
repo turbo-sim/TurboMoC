@@ -20,16 +20,16 @@ def test_reference_placement_only_once_and_periodic_pitch_preserved(small_design
     nozzle, config = small_design
     config["meridional_channel"]["tip_chord"] = 22
     calls = []
-    real = geo.planar.auto_center_flow_domain
+    real = geo.planar.generate_flow_domain
     def count(*args, **kwargs):
         calls.append(1)
         return real(*args, **kwargs)
-    monkeypatch.setattr(geo.planar, "auto_center_flow_domain", count)
+    monkeypatch.setattr(geo.planar, "generate_flow_domain", count)
     design = geo.build_design(nozzle, config)
     for eta in np.linspace(0, 1, 15):
         blade, curves = design.section(eta)
         assert blade["pitch"] == pytest.approx(design.meridional_channel.pitch)
-        assert curves["shift_mm"] == design.curves["shift_mm"]
+        assert curves["periodic_method"] == design.curves["periodic_method"]
         assert np.allclose(curves["periodic_right"] - curves["periodic_left"],
                            [design.meridional_channel.pitch, 0])
     assert len(calls) == 1
