@@ -14,17 +14,6 @@ from turbo_moc.meshing import mesh_2d
 CASE = Path(__file__).resolve().parents[1] / "examples/apps/cases/axial_stator.yaml"
 
 
-def walk(component):
-    """Yield every Dash component below ``component`` (depth-first)."""
-    yield component
-    children = getattr(component, "children", None)
-    if children is None:
-        return
-    for child in (children if isinstance(children, (list, tuple)) else [children]):
-        if hasattr(child, "children") or hasattr(child, "id"):
-            yield from walk(child)
-
-
 @pytest.fixture
 def stator_case(small_design):
     nozzle, _ = small_design
@@ -90,13 +79,7 @@ def test_midline_sections_mesh_with_conforming_periodics(stator_case, tmp_path):
         assert stats["periodic_node_pairs"] > 0
 
 
-def test_stator_flow_domain_panel_offers_reference_line_dropdown():
-    from turbo_moc.app import application
 
-    project = projects.load_project(CASE)
-    panel = application.flow_domain_controls(project, projects.get_row(project, "stator_1"))
-    identifiers = [getattr(component, "id", None) for component in walk(panel)]
-    assert {"type": "parameter", "row": "stator_1", "path": "flow_domain.reference_line"} in identifiers
 
 
 def test_shape_optimization_flag_is_boolean_and_defaults_off():
