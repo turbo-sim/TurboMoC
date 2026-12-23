@@ -1,3 +1,6 @@
+# Disabled (commented out by roagr on 2026-09-16). Kept outside .github/workflows/ so GitHub does not report a
+# failed "No jobs were run" on every push (moved 2026-12-23). To re-enable: uncomment and move back.
+
 # name: Test and release TurboMoC app
 
 # on:

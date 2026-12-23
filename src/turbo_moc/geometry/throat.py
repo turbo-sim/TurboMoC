@@ -122,9 +122,9 @@ def _closest_parameters(curve, domain, shift, point, neighbour_point):
 def constrain_throat(blade, target, tolerance=1e-4, iterations=6, max_shift=0.05):
     """Blade whose B-spline throat equals ``target``, by the smallest change of the curve (IMPROVEMENTS item 4b).
 
-    The throat width g = |C(u) - C(v) - s| (u on the blade, v on its neighbour one pitch ``s`` away) is stationary in
-    u and v, so dg/dP_i = n . (B_i(u) - B_i(v)) exactly, with n the unit throat direction. Each step solves
-    min |dP|^2 subject to that linearized constraint, over the editable control points (the first and last two,
+    The throat width ``g = |C(u) - C(v) - s|`` (u on the blade, v on its neighbour one pitch ``s`` away) is stationary in
+    u and v, so ``dg/dP_i = n . (B_i(u) - B_i(v))`` exactly, with n the unit throat direction. Each step solves
+    ``min |dP|^2`` subject to that linearized constraint, over the editable control points (the first and last two,
     which fix the trailing edge, stay put). The minimum-norm step moves only the control points whose basis
     functions carry the two throat points (at most 4 + 4, along n), so outside their support the blade is the
     plain fit. (Minimizing the change of the whole curve instead spreads the correction over the blade and moves

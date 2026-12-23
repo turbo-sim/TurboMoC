@@ -16,7 +16,9 @@ Inverse design: from a radial data line in the vortex region, each wall carries 
 constant (vortex arc) and then ramping smoothly to the outlet value nu_out; the wall shape follows from the incoming
 characteristics. The ramp start and length of both walls are chosen to make the exit flow uniform at the outlet
 Mach number and at the exit angle that the channel height ratio requires,
+
     rho_in V_in cos(beta_in) = (h_out / h_in) rho_out V_out cos(beta_out),
+
 which is the constant axial velocity angle for h_out / h_in = rho_in / rho_out. Everything else (pitch, closure,
 edges, boundary layer) is the planar routine with that exit angle.
 """
