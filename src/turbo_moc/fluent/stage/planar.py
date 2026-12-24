@@ -12,6 +12,7 @@ for it, solves it and extracts the fields; the ``-extract`` modes only re-extrac
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -419,6 +420,7 @@ def main(config_file, mode="stage"):
     print(f"3/5 Launch Fluent 2D ({options['ui_mode']})", flush=True)
     fluent_dir = output_dir / "fluent"
     fluent_dir.mkdir(exist_ok=True)
+    launched = time.time()
     solver = pyfluent.launch_fluent(product_version=options["product_version"], mode="solver", dimension=2,
                                     precision="double", processor_count=options["processor_count"],
                                     ui_mode=options["ui_mode"], start_timeout=options["start_timeout"],
@@ -438,7 +440,8 @@ def main(config_file, mode="stage"):
                 solve_rotor(solver, configured, options)
             else:
                 solve(solver, options, VELOCITIES)
-            solver.settings.file.write_case_data(file_name=str(case_file))
+            from ..divergence import save_checked
+            save_checked(solver, case_file, launched)  # raises on divergence, after saving <name>_diverged
             extract(solver, configured, fluent_dir / f"{name}_fields.npz")
             print(f"    Solved, saved and extracted: {case_file}", flush=True)
         finally:

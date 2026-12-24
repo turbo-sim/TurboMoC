@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from .barotropic_model import positive
+from .divergence import check_transcript, negative_pressure
 from turbo_moc.reporting import display_path, get_logger, section, step
 
 logger = get_logger("fluent.runner")
@@ -422,7 +423,8 @@ def run_stages(
 
     Every block stops when Fluent meets all configured normalized residual
     criteria or exhausts its iteration budget, then advances to the next block.
-    Field, mass-balance and transcript checks run once, after the final block.
+    Field, mass-balance and transcript checks run once, after the final block;
+    ``fluent.divergence`` defines the transcript check, recorded in the summary.
     Exceptions from Fluent abort immediately without saving failed solution data.
     """
     compute_diagnostics = solution_diagnostics if diagnostics is None else diagnostics
@@ -490,16 +492,18 @@ def run_stages(
 
         summary["status"] = "final_checks"
         section(logger, "Final solution checks")
-        # Fluent sometimes returns normally after a solver error. Check its
-        # transcript once, at the end, before saving the final solution data.
-        transcript = transcript_file.read_text(
-            encoding="utf-8", errors="replace"
-        ).lower()
-        if (
-            "floating point exception" in transcript
-            or "divergence detected" in transcript
-        ):
-            raise RuntimeError(f"Fluent diverged; see {transcript_file}")
+        # Fluent sometimes returns normally after a solver error or a blow-up.
+        # Check its transcript once, at the end, before saving the solution data.
+        check = check_transcript(
+            transcript_file.read_text(encoding="utf-8", errors="replace")
+        )
+        summary["divergence"] = check
+        if check["diverged"]:
+            raise RuntimeError(
+                f"Fluent diverged ({'; '.join(check['reasons'])}); see {transcript_file}"
+            )
+        for warning in check["warnings"]:
+            logger.warning("Residual check: %s.", warning)
         summary.update(
             read_residuals(transcript_file, output_dir, options, save_plot=True)
         )
@@ -512,6 +516,13 @@ def run_stages(
             or diagnostics["min-viscosity"] <= 0
         ):
             raise RuntimeError("Invalid property fields in the final solution.")
+        # Operating pressure is 0, so the static pressure is absolute.
+        reason = negative_pressure(diagnostics["min-pressure"])
+        if reason:
+            check["reasons"].append(reason)
+            check["diverged"] = True
+            check["min_absolute_pressure"] = diagnostics["min-pressure"]
+            raise RuntimeError(f"Fluent diverged ({reason}); see {transcript_file}")
         summary["pressure_outside_fit"] = (
             diagnostics["min-pressure"] < state["p_min"]
             or diagnostics["max-pressure"] > state["P0"]

@@ -134,7 +134,9 @@ def test_case_creation_never_solves_and_always_closes_fluent(
     solver.exit.assert_called_once()
 
 
-@pytest.mark.parametrize("outcome", ["converged", "exception", "silent-error"])
+@pytest.mark.parametrize(
+    "outcome", ["converged", "amg-recovered", "exception", "silent-error", "blow-up"]
+)
 def test_solver_strategy_and_final_exports(
     workflow_module, monkeypatch, tmp_path, outcome
 ):
@@ -207,9 +209,13 @@ def test_solver_strategy_and_final_exports(
         with transcript.open("a") as stream:
             equations = options["residual_equations"]
             stream.write("iter " + " ".join(equations) + " time/iter\n")
+            # A blow-up Fluent survives: the second block returns with huge residuals.
+            value = "1e+40" if outcome == "blow-up" and len(rows) == 2 else "1e-8"
             stream.write(
-                f" {iteration} " + " ".join("1e-8" for _ in equations) + " 0:00:00 0\n"
+                f" {iteration} " + " ".join(value for _ in equations) + " 0:00:00 0\n"
             )
+            if outcome == "amg-recovered":
+                stream.write("Divergence detected in AMG solver: pressure coupled\n")
             if outcome == "silent-error":
                 stream.write("Error: floating point exception\n")
 
@@ -229,7 +235,8 @@ def test_solver_strategy_and_final_exports(
         (tmp_path / f"{stem}.dat.h5").write_bytes(b"final data")
 
     solver.settings.file.write_case_data.side_effect = save_final_pair
-    if outcome == "converged":
+    succeeds = outcome in ("converged", "amg-recovered")
+    if succeeds:
         workflow_module.run_stages(solver, options, tmp_path, state)
         checks = [True] * len(options["residual_equations"])
         assert observed == [
@@ -270,8 +277,11 @@ def test_solver_strategy_and_final_exports(
             == expected_calls
         )
     summary = json.loads((tmp_path / "run_summary.json").read_text())
-    assert summary["status"] == ("completed" if outcome == "converged" else "failed")
-    if outcome == "converged":
+    assert summary["status"] == ("completed" if succeeds else "failed")
+    if outcome != "exception":
+        assert summary["divergence"]["diverged"] is not succeeds
+        assert summary["divergence"]["amg_messages"] == (2 if outcome == "amg-recovered" else 0)
+    if succeeds:
         assert summary["converged"] is True
         assert summary["last_iteration"] == 6
         assert [stage["actual_iterations"] for stage in summary["stage_results"]] == [

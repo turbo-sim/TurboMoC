@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import yaml
@@ -147,6 +148,7 @@ def main(config_file):
     print(f"3/5 Launch Fluent ({options['ui_mode']}) and import the stage mesh")
     fluent_dir = output_dir / "fluent"
     fluent_dir.mkdir(exist_ok=True)
+    launched = time.time()
     solver = pyfluent.launch_fluent(product_version=options["product_version"], mode="solver", dimension=3,
                                     precision="double", processor_count=options["processor_count"],
                                     ui_mode=options["ui_mode"], start_timeout=options["start_timeout"],
@@ -169,11 +171,14 @@ def main(config_file):
     if options.get("solve", False):
         print(f"    Solve ({'standard start' if options['start'] is not None else 'hybrid initialization'}, staged strategy) "
               "and save case and data")
-        solve(solver, options)
-        solver.settings.file.write_case_data(file_name=str(case_file))
-        print(f"    Solved case and data saved: {case_file}")
-        if options["ui_mode"] == "no_gui":
-            solver.exit()
+        from ..divergence import save_checked
+        try:
+            solve(solver, options)
+            save_checked(solver, case_file, launched)  # raises on divergence, after saving <name>_diverged
+            print(f"    Solved case and data saved: {case_file}")
+        finally:
+            if options["ui_mode"] == "no_gui":
+                solver.exit()
     elif options["ui_mode"] == "no_gui":
         from .planar import close_fluent
         close_fluent(solver, fluent_dir)
