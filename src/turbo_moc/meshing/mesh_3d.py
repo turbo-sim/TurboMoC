@@ -121,6 +121,7 @@ class CoreDeformation:
     This is a section-normal collar, not a 3D normal extrusion at a tapered wall.
 
     Dispatches on ``numerics.get("deformation_method", "elastic")``:
+
     - ``"elastic"`` (default): collar-stiffened P1 plane-strain elasticity with
       algebraically coupled seamless periodic boundaries (plus coupled
       tangential wall sliding along exact CAD for stator blades). Shared
