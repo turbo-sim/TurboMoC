@@ -143,7 +143,7 @@ def test_worker_scope_rejects_mismatched_role_and_foreign_row_artifacts_before_l
 
 def test_job_snapshot_retains_row_and_project_identity(tmp_path, monkeypatch):
     project = projects.default_project()
-    config = projects.row_configuration(project, "stator_1")
+    config = flow.resolved_configuration(project, "stator_1", {})  # The submitted snapshot (spanwise plan included)
     monkeypatch.setattr(flow, "OUTPUT", tmp_path)
     class Process:
         pid = 123

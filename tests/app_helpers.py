@@ -1,5 +1,13 @@
 """Shared Dash request helpers; no test cases or production dependencies."""
 
+
+def single_section(project):
+    """Switch the section-wise 3D design off (midspan extrusion) for tests whose mocked MoC jobs have no spanwise
+    sections; the spanwise path itself is covered by tests/test_spanwise.py."""
+    project["machine"].pop("spanwise", None)
+    return project
+
+
 def call(app, prefix, changed, values):
     key = next(key for key in app.callback_map if key.startswith(prefix))
     callback = app.callback_map[key]

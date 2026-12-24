@@ -25,14 +25,20 @@ def _triangle(serialized_nozzle, angle, speed, stator_efficiency=1.0):
 def resolve_configuration(project, row_id, registry):
     """Return the effective numerical inputs and their upstream provenance."""
     from turbo_moc.app import workflow as flow
+    from turbo_moc.workflows import spanwise
     config = projects.row_configuration(project, row_id)
     row = projects.get_row(project, row_id)
-    if row["role"] != "rotor" or config["inlet_coupling"]["mode"] == "manual":
+    block = spanwise.settings(project)
+    if row["role"] == "stator":
+        return spanwise.stator_plan(block, config) if block else config
+    if config["inlet_coupling"]["mode"] == "manual":
         return config
     upstream = projects.upstream_stator(project, row_id)
     if upstream is None:
         raise ValueError("Coupled rotor inlet requires an active upstream stator. Select manual inlet or Stator + Rotor.")
     upstream_config = projects.row_configuration(project, upstream["id"])
+    if block:
+        upstream_config = spanwise.stator_plan(block, upstream_config)
     reference = (registry or {}).get(upstream["id"], {}).get("nozzle")
     try:
         nozzle = flow.load_nozzle(reference, upstream_config)
@@ -107,6 +113,11 @@ def resolve_configuration(project, row_id, registry):
         key: reference[key] for key in ("session", "job", "key")},
         "alpha_deg": angle, "inlet_radius_mm": radius, "triangle": triangle,
         "rotational_speed": {**resolved_speed, **reference_state}}
+    if block:
+        sections = spanwise.read_summary(flow.directory(reference))
+        if sections is None:
+            raise ValueError("The stator job has no spanwise sections: compute the stator MoC again.")
+        spanwise.rotor_plan(config, upstream_config, sections, speed / (radius * 1e-3), block["rotor_wall_mach"])
     return config
 
 

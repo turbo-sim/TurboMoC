@@ -41,6 +41,7 @@ nozzle_design
 saturation_crossings
 stator_design
 rotor_design
+spanwise_design
 radial_mapping
 ```
 

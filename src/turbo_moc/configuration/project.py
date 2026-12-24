@@ -14,6 +14,7 @@ import yaml
 from turbo_moc.configuration.row import normalize, validate_configuration, VIEW_DEFAULTS
 from turbo_moc.configuration.rotor import default_axial_interspace_mm, normalize_rotor_geometry, validate_rotor_configuration
 from turbo_moc.configuration.fluid_inputs import INLET_FIELDS, inlet_values
+from turbo_moc.core import spanwise
 from turbo_moc.geometry.nozzle import NOZZLE_DEFAULTS
 from turbo_moc.geometry.cad_export import CAD_DEFAULTS
 
@@ -192,8 +193,11 @@ def validate_project(project):
     if not isinstance(project, dict) or set(project) != {"machine", "rows", "workflow"}:
         raise ValueError("A machine project requires machine, rows and workflow mappings.")
     machine = project["machine"]
-    if not isinstance(machine, dict) or set(machine) != {"design_mode", "geometry_type", "fluid_name"}:
-        raise ValueError("machine requires design_mode, geometry_type and fluid_name.")
+    required = {"design_mode", "geometry_type", "fluid_name"}
+    if not isinstance(machine, dict) or not required <= set(machine) <= required | {"spanwise"}:
+        raise ValueError("machine requires design_mode, geometry_type and fluid_name (and optionally spanwise).")
+    if "spanwise" in machine:
+        spanwise.validate(machine["spanwise"])
     if not isinstance(machine["fluid_name"], str) or not machine["fluid_name"].strip():
         raise ValueError("machine.fluid_name must be a non-empty fluid name.")
     mode, family = machine["design_mode"], machine["geometry_type"]
@@ -395,8 +399,12 @@ def default_project(family="axial"):
     row, workflow = _stator_template(family)
     row["id"], row["role"] = "stator_1", "stator"
     row["placement"] = deepcopy(PLACEMENT_DEFAULTS)
-    return normalize_project({"machine": {"design_mode": "stator", "geometry_type": family},
-            "rows": [row], "workflow": workflow})
+    # New axial projects design their rows section by section (TurboExpo 2027 recipe, user 2026-12-24). A project
+    # without machine.spanwise (saved before it, or another family) keeps the midspan extrusion.
+    machine = {"design_mode": "stator", "geometry_type": family}
+    if family == "axial":
+        machine["spanwise"] = deepcopy(spanwise.DEFAULTS)
+    return normalize_project({"machine": machine, "rows": [row], "workflow": workflow})
 
 
 def _adjacent_channel_defaults(channel, neighbour, *, downstream):

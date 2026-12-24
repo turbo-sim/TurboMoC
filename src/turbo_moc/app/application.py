@@ -18,6 +18,7 @@ from dash import ALL, MATCH, Dash, Input, Output, Patch, State, ctx, dcc, html, 
 from dash.exceptions import MissingCallbackContextException
 from flask import abort, send_from_directory
 
+from turbo_moc.app import spanwise_view
 from turbo_moc.app import workflow as flow, plots, nozzle_views, design_statistics, project_export, calculations, rotor_inlet, blade_counts, display_panel, mesh_reporting, inspection_panel, control_point_editor as cp_editor
 from turbo_moc.meshing import mesh_3d as mesh
 from turbo_moc.configuration import project as project_model
@@ -598,6 +599,7 @@ def sidebar(project):
                              settings["wall_thickness"])])],
             open=True, className="settings design row-settings", **{"data-row": row["id"]}),
             nozzle_mesh_sidebar(row, settings)]
+    result += spanwise_view.controls(project)  # Machine-level: section-wise 3D design (axial stator or stage)
     for row in project_model.active_rows(project):
         identifier, geometry = row["id"], row["geometry"]
         if row["role"] == "stator":
@@ -920,6 +922,9 @@ def create_app(config_file=None, output_dir=None):
                         html.Details([html.Summary("Design statistics"),
                             html.Div(id="design-statistics", className="design-statistics")],
                             open=False, className="plot-group"),
+                        html.Details([html.Summary("Spanwise 3D design"),
+                            html.Div(id="spanwise-view", className="design-statistics")],
+                            open=False, className="plot-group", id="spanwise-details"),
                         ], id="blade-views-body"), control_point_editor()], id="blade-views"),
                         html.Div([
                         html.Details([html.Summary("CAD export (STEP)"),
@@ -1459,6 +1464,16 @@ def create_app(config_file=None, output_dir=None):
         if not state or not state.get("valid") or nozzle_mode(state["project"]):
             return ""
         return design_statistics.panel(state["project"], registry)
+
+    @app.callback(Output("spanwise-view", "children"), Output("spanwise-details", "style"),
+        Input("config", "data"), Input("row-references", "data"))
+    def spanwise_results(state, registry):
+        if not state or not state.get("valid") or nozzle_mode(state["project"]):
+            return "", {"display": "none"}
+        machine = state["project"]["machine"]
+        if machine["geometry_type"] != "axial" or machine["design_mode"] == "rotor":
+            return "", {"display": "none"}
+        return spanwise_view.panel(state["project"], registry), {}
 
     @app.callback(Output("cad-view", "children"), Input("config", "data"), Input("row-references", "data"))
     def cad_view(state, registry):

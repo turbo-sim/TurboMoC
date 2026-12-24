@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("turbodash.geometry.blade_parametrization.thickness_models")
 
 from turbo_moc.app import workflow as flow
+from app_helpers import single_section
 from turbo_moc.app.rotor_inlet import inlet_warnings
 from turbo_moc.configuration import project as projects
 from turbo_moc.core.reaction_blade import (REACTION_DEFAULTS, constant_passage_geometric, geometric_rotor,
@@ -244,7 +245,7 @@ def test_studio_select_edit_save_reload(tmp_path):
 def test_coupled_inlet_sets_the_inlet_metal_angle(tmp_path, monkeypatch):
     import json as _json
     from turbo_moc.app import rotor_inlet
-    project = projects.set_design_mode(projects.default_project(), "stator_rotor")
+    project = single_section(projects.set_design_mode(projects.default_project(), "stator_rotor"))
     project["machine"]["fluid_name"] = "Air"
     rotor = projects.get_row(project, "rotor_1")["geometry"]
     rotor["inlet_coupling"].update(mode="stator_exit", rotational_speed={"type": "actual", "value": 4000})
@@ -299,7 +300,7 @@ def test_degree_of_reaction_outlet_sets_the_backpressure(tmp_path, monkeypatch, 
     from turbo_moc.app import rotor_inlet
     from turbo_moc.configuration.fluid_inputs import solver_parameters
     from turbo_moc.configuration.rotor import vortex_parameters
-    project = projects.set_design_mode(projects.default_project(), "stator_rotor")
+    project = single_section(projects.set_design_mode(projects.default_project(), "stator_rotor"))
     project["machine"]["fluid_name"] = "Air"
     rotor = projects.get_row(project, "rotor_1")["geometry"]
     rotor["inlet_coupling"].update(mode="stator_exit", rotational_speed={"type": "actual", "value": 4000})

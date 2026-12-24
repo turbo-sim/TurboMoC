@@ -60,9 +60,11 @@ def keys(config, nozzle_reference=None):
     rotor = "rotor_design" in config
     solver_inputs = ([config["rotor_design"], config.get("rotor_source")]
                      if rotor else config["method_of_characteristics"])
+    if not rotor and "spanwise" in config:  # The stator job also solves the spanwise MoC sections
+        solver_inputs = [solver_inputs, config["spanwise"]]
     design = {n: config[n] for n in (
         "method_of_characteristics", "blade_geometry", "rotor_design", "rotor_source",
-        "flow_domain", "meridional_channel", "assembly") if n in config}
+        "flow_domain", "meridional_channel", "assembly", "spanwise") if n in config}
     numerics = {k: v for k, v in config["mesh"]["numerics"].items()
                 if k not in ("span_layers", "span_stretch", "deformation_method", "verbosity", "terminal_output")}
     # A fresh Compute MoC action must invalidate its downstream geometry even
@@ -172,6 +174,29 @@ def get_stator_template(config, nozzle_reference, nozzle=None):
         template = parametrize_stator(wall["x"], wall["y"], nozzle=nozzle, **config["blade_geometry"])
         cache.set(("template", template_key), geo.encode(template))
         return template
+    finally:
+        cache.close()
+
+
+def get_spanwise_stator(config, nozzle_reference):
+    """Section blades of a spanwise stator job (``workflows.spanwise.stator_geometry``), cached like the template.
+
+    None when the job has no spanwise sections. The blades depend on the blade settings and the blade count, which
+    are not part of the MoC job identity.
+    """
+    from turbo_moc.workflows import spanwise
+    summary = spanwise.read_summary(directory(nozzle_reference))
+    if summary is None:
+        return None
+    cache = diskcache.Cache(str(output_directory() / "geometry_cache"))
+    try:
+        key = digest([SOURCE_REVISION, nozzle_reference["session"], nozzle_reference["job"], config["blade_geometry"],
+                      config["meridional_channel"], config.get("method_of_characteristics", {}).get("boundary_layer")])
+        result = cache.get(("spanwise", key))
+        if result is None:
+            result = spanwise.stator_geometry(config, summary)
+            cache.set(("spanwise", key), result)
+        return result
     finally:
         cache.close()
 
@@ -335,6 +360,38 @@ def edited_configuration(base, values, identifiers):
     return config
 
 
+def _edit_spanwise(machine, path, value):
+    """Machine-level spanwise setting. An empty rotor wall-Mach override means the rotor row's own value.
+
+    A project without the block (off) gains it only when a value differs from the displayed off-state defaults, so
+    saved projects stay unchanged by unrelated edits.
+    """
+    from turbo_moc.core.spanwise import DEFAULTS
+    if "spanwise" not in machine:
+        shown = {**DEFAULTS, "enabled": False}
+        if (value in (None, "")) if path[0] == "rotor_wall_mach" else value == shown[path[0]]:
+            return
+        machine["spanwise"] = deepcopy(shown)
+    block = machine["spanwise"]
+    if path[0] == "rotor_wall_mach":
+        section, name = path[1:]
+        overrides = block.setdefault("rotor_wall_mach", {})
+        if value is None or value == "":
+            overrides.get(section, {}).pop(name, None)
+            if not overrides.get(section, True):
+                overrides.pop(section)
+        else:
+            overrides.setdefault(section, {})[name] = value
+        return
+    if value is None:
+        raise ValueError(f"machine.spanwise.{path[0]} requires a value.")
+    if path[0] == "sections":
+        if isinstance(value, bool) or int(value) != value:
+            raise ValueError("machine.spanwise.sections requires an integer.")
+        value = int(value)
+    block[path[0]] = value
+
+
 def edited_project(base, values, identifiers):
     """Apply sidebar changes by stable row ID, independent of selected-row order."""
     from turbo_moc.configuration.project import get_row, GEOMETRY_SECTIONS
@@ -356,6 +413,9 @@ def edited_project(base, values, identifiers):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError("machine.fluid_name requires a value.")
             project["machine"]["fluid_name"] = value
+            continue
+        if identifier["row"] == "" and identifier["path"].startswith("spanwise."):
+            _edit_spanwise(project["machine"], identifier["path"].split(".")[1:], value)
             continue
         row = get_row(project, identifier["row"])
         path = identifier["path"].split(".")

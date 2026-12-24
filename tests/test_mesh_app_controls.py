@@ -216,7 +216,9 @@ def test_structure_can_leave_a_paired_project_for_a_linear_stator_without_losing
     structure = application.callback_map[key]["callback"].__wrapped__
     state = {"project": project, "valid": True}
     result = structure("stator", "linear", state, project, "stator_1")
-    assert result[0]["machine"] == {"design_mode": "stator", "geometry_type": "linear", "fluid_name": "Cyclopentane"}
+    machine = {key: value for key, value in result[0]["machine"].items() if key != "spanwise"}
+    assert machine == {"design_mode": "stator", "geometry_type": "linear", "fluid_name": "Cyclopentane"}
+    assert result[0]["machine"]["spanwise"] == project["machine"]["spanwise"]  # Kept (inactive) for a return to axial
     assert projects.get_row(result[0], "rotor_1")["geometry"]["parametrization_type"] == "vortex"
     assert result[3] == "stator_1" and result[5] == "linear"
     assert not any(option.get("disabled") for option in result[4])

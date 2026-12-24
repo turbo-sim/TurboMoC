@@ -7,11 +7,12 @@ import pytest
 
 from turbo_moc.configuration import project as projects
 from turbo_moc.app import workflow as flow, rotor_inlet
+from app_helpers import single_section
 
 
 @pytest.fixture
 def coupled_project(tmp_path, monkeypatch):
-    project = projects.set_design_mode(projects.default_project(), "stator_rotor")
+    project = single_section(projects.set_design_mode(projects.default_project(), "stator_rotor"))
     project["machine"]["fluid_name"] = "Air"
     projects.get_row(project, "rotor_1")["geometry"]["inlet_coupling"].update(
         mode="stator_exit", rotational_speed={"type": "actual", "value": 4000})

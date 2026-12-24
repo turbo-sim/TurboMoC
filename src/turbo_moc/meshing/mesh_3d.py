@@ -1102,7 +1102,8 @@ def volume_mesh(section, design, config, output_dir, *, progress=None):
     start = perf_counter()
     deformation = None
     mapped = []
-    profiles = (config.get("rotor_design") or {}).get("section_profiles")
+    # Section-wise blades: rotor_design.section_profiles, or the app's spanwise stator sections (spanwise_profiles)
+    profiles = (config.get("rotor_design") or {}).get("section_profiles") or config.get("spanwise_profiles")
     if not profiles and "rotor_design" not in config and os.environ.get("TURBOMOC_STATOR_SECTIONS"):
         # Stator sections (3D design option B, 2026-11-13): JSON {"hub","mid","tip": moc_result.json}. An environment
         # variable because the stator configuration schema is closed; set it only for the build of that case.

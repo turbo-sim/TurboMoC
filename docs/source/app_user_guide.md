@@ -189,6 +189,22 @@ Drag in a 3D plot to rotate; use the mouse wheel or drag with the right mouse bu
 
 Camera shortcuts preserve zoom and the point you are looking at. With the cube focused, use the **arrow keys** to orbit, **Q/E** to roll, **Home** for the default orientation, or **I** for ISO. Geometry and mesh cameras are independent; changing the view does not change exported coordinates.
 
+### Section-wise 3D design
+
+For an axial stator or stage, **Machine setup → Spanwise 3D design** controls how the 3D blades are designed. New projects start with **Section-wise design → Yes**. Projects saved before this option, including the supplied example, load with **No**, so they keep their meaning: the midspan design is extruded along the span.
+
+With **Yes**, **Generate geometry** designs a stator section at the hub, midspan and tip, each an MoC nozzle at its local exit pressure. A coupled rotor then gets vortex sections at the same span fractions, each at its local relative inflow and blade speed. The 3D geometry and mesh blend these sections. The settings are:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| **Stator exit law** | Constant exit angle | Swirl distribution at the stator exit under simple radial equilibrium: constant angle, free vortex, or a vortex exponent $r^n c_\theta$ = constant. |
+| **Vortex exponent n** | `1` | Used by the vortex-exponent law only. |
+| **Pressure anchor** | Hub | The stator outlet pressure applies at the hub (the rotor exit pressure then equals it: hub impulse) or at midspan. |
+| **Designed sections** | 3 | 5 adds quarter-span sections, which are designed and checked. The mesh blends three. |
+| **Rotor wall Mach numbers per section** | empty | Optional hub, tip (and quarter-span) **M lower** / **M upper**. Empty fields use the rotor row's values. |
+
+With the hub anchor, the rotor outlet input is replaced by the hub stator exit pressure, and the results panel says so. Expand **Spanwise 3D design** below the design statistics to check the sections: exit states, natural pitch-to-chord ratio, chord, edge thicknesses and throat-fit error of the stator sections; relative inflow, incidence, wall Mach numbers, chord, edges and starting margin of the rotor sections; and the 3D stator throat mass flow compared with the midspan extrusion and exit continuity. The **Checks** list reports edges below the manufacturing limits, rotor sections that do not start, and stator throats more than 0.5 % off the MoC throat. The theory is in [Section-wise design of axial stages](theory/spanwise_design.md).
+
 ### Optional: stop at a standalone stator
 
 To create a stator-only project, change **Design mode → Stator only**, then follow the mesh and export steps below. It is simplest to choose this immediately after loading the example, before calculating.

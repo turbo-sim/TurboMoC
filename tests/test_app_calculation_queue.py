@@ -7,13 +7,13 @@ import pytest
 
 from turbo_moc.configuration import project as projects
 from turbo_moc.app import calculations, create_app, rotor_inlet, workflow as flow
-from app_helpers import call
+from app_helpers import call, single_section
 
 
 @pytest.fixture
 def queue(tmp_path, monkeypatch):
     monkeypatch.setattr(flow, "OUTPUT", tmp_path)
-    project = projects.set_design_mode(projects.default_project(), "stator_rotor")
+    project = single_section(projects.set_design_mode(projects.default_project(), "stator_rotor"))
     launched = []
 
     def start(session, action, config, references, **kwargs):

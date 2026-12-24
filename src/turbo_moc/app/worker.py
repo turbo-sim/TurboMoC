@@ -82,55 +82,14 @@ def _run_job(request_path, request):
                     name: rotor[name] for name in ("beta_inlet", "beta_outlet", "pitch")},
                     "blade_sizing": sizing(config, native_passage(config, rotor))}
             elif role == "rotor":
-                from turbo_moc.core.vortex_blade import design_rotor_vortex_blade
                 from turbo_moc.app.rotor_inlet import require_supersonic_inlet
+                from turbo_moc.workflows.rotor import design_rotor
                 require_supersonic_inlet(config)
                 # The protected vortex kernel has no progress callback. Keep
                 # an indeterminate indicator while it builds its fluid table
                 # and marches the transition arcs, rather than inventing %s.
                 progress("Rotor: thermodynamic table and vortex transition arcs")
-                from turbo_moc.configuration.rotor import vortex_parameters
-                design = config["rotor_design"]
-
-                def build(incidence=None):
-                    """The rotor blade at metal angle beta_inlet - incidence (the configured one when None)."""
-                    values = dict(design) if incidence is None else dict(design, incidence=incidence)
-                    inputs = vortex_parameters(solver_parameters(values, rotor=True))
-                    blade_type = inputs.pop("blade_type", "vortex")
-                    thickness = inputs.pop("impulse_thickness", None)  # t_max / chord of impulse_thin_arc
-                    inputs.pop("section_profiles", None)  # Mesh-only input (3D section-wise blades)
-                    rotor = design_rotor_vortex_blade(**inputs)
-                    if blade_type == "impulse_constant_passage":
-                        from turbo_moc.core.impulse_blade import constant_passage_blade
-                        rotor = constant_passage_blade(rotor, **inputs)
-                    elif blade_type == "impulse_thin_arc":
-                        from turbo_moc.core.impulse_blade import thin_arc_blade
-                        rotor = thin_arc_blade(rotor, thickness, **inputs)
-                    elif blade_type in ("vortex_straight_transition", "vortex_arc_transition"):
-                        from turbo_moc.core.impulse_blade import straight_transition_blade
-                        rotor = straight_transition_blade(rotor, transition=blade_type.split("_")[1], **inputs)
-                    rotor.update(P0_rel=inputs["P0_rel"], T0_rel=inputs["T0_rel"],
-                                 Q0_rel=inputs.get("Q0_rel", float("nan")))
-                    return rotor
-
-                if design.get("incidence_model", "manual") == "unique":
-                    # IMPROVEMENTS item 19: the blade angle that makes the unique incidence equal the design inflow
-                    import warnings
-                    from turbo_moc.core.unique_incidence import solve_blade_incidence
-                    progress("Rotor: unique incidence (blade angle for the design inflow)")
-                    with warnings.catch_warnings(record=True) as caught:
-                        warnings.simplefilter("always")
-                        rotor, incidence = solve_blade_incidence(
-                            build, float(design["M_inlet"]), float(design["beta_inlet"]),
-                            ellipse_ratio=design.get("le_ellipse_ratio"),
-                            wedge=design.get("le_wedge_half_angle") is not None)
-                    incidence["warnings"] = [str(item.message) for item in caught]
-                    for message in incidence["warnings"]:
-                        progress(f"Rotor: {message}")
-                    rotor.update(incidence=float(incidence["incidence"]), unique_incidence=incidence)
-                else:
-                    rotor = build()
-                    rotor["incidence"] = float(design.get("incidence", 0.0))
+                rotor = design_rotor(config["rotor_design"], progress)
                 flow.write_json(folder / "rotor_result.json", rotor)
                 from turbo_moc.app.blade_counts import native_passage, sizing
                 natural = sizing(config, native_passage(config, rotor))
@@ -141,6 +100,10 @@ def _run_job(request_path, request):
                 result = {"reference": handle, "rotor_summary": {
                     name: rotor[name] for name in ("beta_inlet", "beta_outlet", "pitch", "incidence")}}
                 result["blade_sizing"] = natural
+                if (config.get("rotor_source") or {}).get("spanwise"):
+                    # Section-wise 3D design: vortex rotors at the hub, tip (and quarter-span) stations
+                    from turbo_moc.workflows.spanwise import design_rotor_sections
+                    result["spanwise"] = len(design_rotor_sections(config, rotor, folder, progress)["sections"])
             else:
                 reporter = make_progress_reporter(lambda event:
                     progress(f"MoC: {event[1]}", float(event[0].rstrip("%")) / 100))
@@ -156,6 +119,10 @@ def _run_job(request_path, request):
                     designed = displaced_nozzle(nozzle, config)
                     template = flow.get_stator_template(config, handle, designed)
                     result["blade_sizing"] = sizing(config, native_passage(config, designed, template=template))
+                    if config.get("spanwise"):
+                        # Section-wise 3D design: MoC nozzles at the hub, tip (and quarter-span) exit states
+                        from turbo_moc.workflows.spanwise import design_stator_sections
+                        result["spanwise"] = len(design_stator_sections(config, nozzle, folder, progress)["sections"])
         elif action == "bladegen":
             if nozzle_only:
                 raise ValueError("BladeGen export is available for stator and rotor rows only.")
@@ -198,6 +165,15 @@ def _run_job(request_path, request):
             result = {"reference": handle, "summary": summary, "export": output}
         elif action == "volume":
             section, design = mesh.load_section(flow.directory(refs["reference"]))
+            from turbo_moc.workflows import spanwise
+            sections = spanwise.read_summary(flow.directory(refs["nozzle"]))
+            if sections and (config.get("spanwise") or (config.get("rotor_source") or {}).get("spanwise")):
+                # Section-wise blades in the span sweep (meshing.section_morph): hub, midspan and tip sections
+                if role == "stator":
+                    progress("Fit the spanwise stator sections", 0.01)
+                    config["spanwise_profiles"] = spanwise.mesh_profiles(flow.get_spanwise_stator(config, refs["nozzle"]))
+                else:
+                    config["rotor_design"]["section_profiles"] = spanwise.mesh_profiles(sections)
             summary = mesh.volume_mesh(section, design, config, folder, progress=meshing_progress)
             output = mesh.export_mesh(folder, config, folder, progress=cgns_progress)
             output.pop("native_mesh_file", None)
