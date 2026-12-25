@@ -86,20 +86,27 @@ def _plate_rotor(beta, le_radius=0.025):
 
 
 @pytest.mark.parametrize("offset", [-2.0, 0.5])
-def test_design_inflow_below_the_floor_is_reported(air_curve, offset):
-    floor = ui.inflow_floor(air_curve, 1.45, 55.0, 0.025)["floor_beta"]
-    beta, calls = floor + offset, []
+def test_design_inflow_below_the_floor_builds_the_floor_blade(air_curve, offset):
+    """Below the floor no metal angle imposes the design inflow: the blade is built at the floor incidence, the
+    closest match (Andrea, 2026-12-25), with a warning."""
+    floor = ui.inflow_floor(air_curve, 1.45, 55.0, 0.025)
+    beta, calls = floor["floor_beta"] + offset, []
 
     def build(incidence):
         calls.append(incidence)
         return _plate_rotor(beta - incidence)
     if offset < 0:
-        with pytest.warns(ui.UniqueIncidenceWarning, match="lowest inflow angle this blade can impose"):
+        with pytest.warns(ui.UniqueIncidenceWarning, match="built at the floor incidence"):
             rotor, info = ui.solve_blade_incidence(build, 1.45, beta)
-        assert calls == [0.0] and info["applied"] is False and rotor["beta_inlet"] == beta
-        assert info["floor_beta"] == pytest.approx(floor, abs=1e-3)
+        assert info["applied"] is False and info["at_floor"] is True and info["outside_bracket"] is True
+        assert info["floor_beta"] == pytest.approx(floor["floor_beta"], abs=1e-3)
         assert info["floor_mismatch"] == pytest.approx(-offset, abs=1e-3)
         assert "lowest inflow angle" in info["reason"]
+        # The plateau edge, as found from a design at 55 deg (r_s is fixed here; another scan grid)
+        assert info["beta_metal"] == pytest.approx(floor["floor_metal"], abs=0.02)
+        assert rotor["beta_inlet"] == pytest.approx(info["beta_metal"], abs=1e-12) and calls[-1] == info["incidence"]
+        assert info["beta_inflow"] == pytest.approx(floor["floor_beta"], abs=1e-3)
+        assert info["phi_E"] == pytest.approx(0.0, abs=0.05) and info["M_E"] > 1.0
     else:
         with warnings.catch_warnings():
             warnings.simplefilter("error", ui.UniqueIncidenceWarning)

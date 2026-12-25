@@ -283,8 +283,9 @@ def inflow_floor(curve, mach, beta, r_s, ratio=1.0, bracket=WIDE_BRACKET, local_
 
 
 class UniqueIncidenceWarning(UserWarning):
-    """``incidence_model: unique``: the model does not apply (the blade is built at zero incidence), or its solution
-    lies outside the paper's DOE bracket (used)."""
+    """``incidence_model: unique``: the design inflow lies below the inflow floor (the blade is built at the floor
+    incidence), the model does not apply (zero incidence), or its solution lies outside the paper's DOE bracket
+    (used)."""
 
 
 def solve_blade_incidence(build, mach, beta, ellipse_ratio=None, wedge=False, tolerance=0.01, passes=4):
@@ -293,10 +294,12 @@ def solve_blade_incidence(build, mach, beta, ellipse_ratio=None, wedge=False, to
     ``build(incidence)`` returns the rotor result (with ``fluid_name``, ``P0_rel``, ``T0_rel``, ``Q0_rel``) of the
     blade at metal angle beta - incidence. The LE thickness per unit pitch is read from the built blade, so the
     solve is repeated on the rebuilt blade until the incidence changes by less than ``tolerance`` [deg].
-    Returns (rotor, info). ``info["applied"]`` is False, with a ``UniqueIncidenceWarning``, when the axial inflow is
-    supersonic or no metal angle within ``WIDE_BRACKET`` gives the inflow; the blade is then the zero-incidence one,
-    and ``info`` holds the reason and the inflow floor (``inflow_floor``). A root found outside ``DESIGN_BRACKET``
-    is used, with a warning."""
+    Returns (rotor, info). A root found outside ``DESIGN_BRACKET`` is used, with a warning. When the design inflow
+    lies below the inflow floor (``inflow_floor``), no metal angle imposes it: the blade is built at the floor
+    incidence, the closest match, with a ``UniqueIncidenceWarning``; ``info["applied"]`` is False,
+    ``info["at_floor"]`` True, and ``info`` holds the floor and the reason. ``info["applied"]`` is also False, with a
+    warning and the zero-incidence blade, when the axial inflow is supersonic or no metal angle within
+    ``WIDE_BRACKET`` passes the flow."""
     import warnings
     from turbo_moc.core.rotor_starting import relative_isentrope
     rotor, incidence = build(0.0), 0.0
@@ -317,15 +320,19 @@ def solve_blade_incidence(build, mach, beta, ellipse_ratio=None, wedge=False, to
             floor = inflow_floor(curve, mach, beta, r_s, ratio)
             if floor and floor["floor_mismatch"] < 0:
                 result = design_incidence(curve, mach, beta, r_s, ratio, bracket=WIDE_BRACKET, step=1.0)
+            elif floor:
+                # Below the floor (2026-12-25, Andrea): the blade at the floor, the closest match to the design inflow
+                o = solve(curve, mach, floor["floor_metal"], r_s, ratio=ratio)
+                result = None if o is None else {
+                    "incidence": floor["floor_incidence"], "beta_metal": floor["floor_metal"],
+                    "beta_inflow": float(o["beta"]), "M_E": float(o["ME"]), "phi_E": float(o["phiE"]),
+                    "at_floor": True}
         if result is None:
-            if floor and floor["floor_mismatch"] >= 0:
-                reach = " and below" if floor["floor_plateau"] else ""
-                reason = (f"the lowest inflow angle this blade can impose is {floor['floor_beta']:.2f} deg, "
-                          f"{floor['floor_mismatch']:.2f} deg above the design inflow (at metal angle "
-                          f"{floor['floor_metal']:.2f} deg{reach}, incidence {floor['floor_incidence']:.2f} deg). A "
-                          "thinner leading edge per unit pitch or a lower relative Mach number lowers it")
-            elif floor is None:
+            if floor is None:
                 reason = f"no metal angle within {WIDE_BRACKET} deg of it passes the flow"
+            elif floor["floor_mismatch"] >= 0:
+                reason = (f"the blade at the inflow floor (metal angle {floor['floor_metal']:.2f} deg) could not be "
+                          "solved")
             else:
                 reason = (f"no metal angle within {WIDE_BRACKET} deg of it imposes it, although the lowest imposed "
                           f"inflow angle is {floor['floor_beta']:.2f} deg (no sign change of the scanned mismatch)")
@@ -337,6 +344,17 @@ def solve_blade_incidence(build, mach, beta, ellipse_ratio=None, wedge=False, to
         rotor = build(incidence)
         if abs(change) < tolerance:
             break
+    at_floor = bool(result.get("at_floor"))
+    if at_floor:
+        reach = ", as every lower metal angle on a round LE" if floor["floor_plateau"] else ""
+        reason = (f"the lowest inflow angle this blade can impose is {floor['floor_beta']:.2f} deg, "
+                  f"{floor['floor_mismatch']:.2f} deg above the design inflow. A thinner leading edge per unit pitch "
+                  "or a lower relative Mach number lowers it")
+        warnings.warn(f"No unique incidence for M {mach:.3f}, beta {beta:.2f} deg: {reason}; the blade is built at "
+                      f"the floor incidence {incidence:.2f} deg (metal angle {result['beta_metal']:.2f} deg{reach}), "
+                      "the closest match.", UniqueIncidenceWarning, stacklevel=2)
+        return rotor, dict(info, **floor, reason=reason, r_s=r_s, ellipse_ratio=ratio, outside_bracket=True,
+                           **result)
     if outside:
         warnings.warn(f"Unique incidence {incidence:.2f} deg for M {mach:.3f}, beta {beta:.2f} deg lies outside the "
                       f"metal-angle bracket {DESIGN_BRACKET} deg of the paper's DOE.", UniqueIncidenceWarning,

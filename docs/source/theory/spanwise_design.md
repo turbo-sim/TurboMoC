@@ -93,8 +93,10 @@ a floor. Below some metal angle, the limiting characteristic starts on the
 leading edge, and the imposed angle stops falling with the metal angle: it
 stays constant on a circular leading edge and has a shallow minimum on an
 elliptic one. A section whose design inflow angle lies below this floor has
-no unique incidence. It is built at zero incidence, and the **Checks** list
-gives the floor and the metal angle where it is reached. A thinner leading
+no unique incidence. It is built at the floor incidence, the closest match to
+the design inflow, and the **Checks** list gives the floor, its mismatch and
+the metal angle used. On a circular leading edge this is the largest metal
+angle on the constant part. A thinner leading
 edge per unit pitch, or a lower relative Mach number, lowers the floor.
 
 ## Blending into the 3D blade

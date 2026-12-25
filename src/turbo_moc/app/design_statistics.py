@@ -229,8 +229,8 @@ def rotor_statistics(project, row, config, result, stator=None):
                    ("Inlet metal angle [deg]", metal),
                    ("Incidence, flow − metal [deg]", flow_angle - metal),
                    *([("Unique incidence: Mach on the limiting characteristic [-]", result["unique_incidence"]["M_E"])]
-                     if (result.get("unique_incidence") or {}).get("applied") else []),
-                   # Not applied below the inflow floor (core.unique_incidence.inflow_floor): the lowest inflow angle
+                     if "M_E" in (result.get("unique_incidence") or {}) else []),
+                   # Below the inflow floor (core.unique_incidence.inflow_floor) the blade is built at the floor
                    *([("Unique incidence: lowest imposed inflow angle [deg]",
                        result["unique_incidence"]["floor_beta"])]
                      if "floor_beta" in (result.get("unique_incidence") or {}) else []),

@@ -167,6 +167,11 @@ def design_conditions(results, figures):
                                  f"{check['beta_inlet'] + check['design_incidence']:.2f}° on the blade at "
                                  f"{check['beta_inlet']:.2f}°, M_E = {check['unique_mach_E']:.3f})"
                                  if check.get("incidence_model") == "unique"
+                                 else f"{check['design_incidence']:+.2f}°, unique-incidence floor (the lowest "
+                                 f"inflow the blade at {check['beta_inlet']:.2f}° can impose, "
+                                 f"{check['unique_floor_mismatch']:.2f}° above the design inflow, M_E = "
+                                 f"{check['unique_mach_E']:.3f})"
+                                 if check.get("incidence_model") == "unique floor"
                                  else f"{check['design_incidence']:+.2f}°, manual")]]
           if "design_incidence" in check else []),
         ["Rotor inlet, CFD", f"M_rel = {rotor_in['M_rel']:.3f}, β = {rotor_in['beta']:.2f}° "
