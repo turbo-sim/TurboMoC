@@ -50,6 +50,65 @@ def test_supersonic_axial_inflow_warns_and_keeps_zero_incidence():
     assert calls == [0.0] and info["applied"] is False and rotor["beta_inlet"] == 30.0
 
 
+@pytest.fixture(scope="module")
+def air_curve():
+    from turbo_moc.core.rotor_starting import relative_isentrope
+    return ui.isentrope_curve(relative_isentrope("Air", 2e5, 400.0, float("nan")))
+
+
+def test_round_leading_edge_gives_an_inflow_floor(air_curve):
+    """Below the plateau edge the characteristic starts on the LE circle: the imposed angle stops depending on the
+    metal angle (item 19 follow-up, 2026-12-24: why TurboExpo Cases 2-3 rotors have no unique incidence)."""
+    floor = ui.inflow_floor(air_curve, 1.45, 55.0, 0.025)
+    deep = [ui.solve(air_curve, 1.45, metal, 0.025)["beta"] for metal in (35.0, 42.0, 50.0)]
+    assert deep == pytest.approx([floor["floor_beta"]] * 3, abs=1e-3)  # Interpolation noise ~2e-5 deg
+    assert ui.solve(air_curve, 1.45, floor["floor_metal"] - 0.2, 0.025)["phiE"] > 0
+    above = ui.solve(air_curve, 1.45, floor["floor_metal"] + 0.5, 0.025)
+    assert above["phiE"] == 0.0 and above["beta"] > floor["floor_beta"] + 0.05
+    assert floor["floor_incidence"] == pytest.approx(55.0 - floor["floor_metal"], abs=1e-12)
+    assert floor["floor_mismatch"] == pytest.approx(floor["floor_beta"] - 55.0, abs=1e-12)
+    assert floor["floor_plateau"] is True
+
+
+def test_elliptic_leading_edge_floor_is_the_minimum(air_curve):
+    """On the paper's 3.2 ellipse the imposed angle has a shallow minimum instead of a plateau."""
+    floor = ui.inflow_floor(air_curve, 1.45, 55.0, 0.025, ratio=ui.LE_ELLIPSE_RATIO)
+    assert floor["floor_plateau"] is False
+    at = ui.solve(air_curve, 1.45, floor["floor_metal"], 0.025, ratio=ui.LE_ELLIPSE_RATIO)["beta"]
+    assert at == pytest.approx(floor["floor_beta"], abs=2e-3)
+    for side in (-2.0, 2.0):
+        assert ui.solve(air_curve, 1.45, floor["floor_metal"] + side, 0.025,
+                        ratio=ui.LE_ELLIPSE_RATIO)["beta"] > floor["floor_beta"]
+
+
+def _plate_rotor(beta, le_radius=0.025):
+    return dict(_rotor(beta), pitch=1.0, blade={"le_radius": le_radius})
+
+
+@pytest.mark.parametrize("offset", [-2.0, 0.5])
+def test_design_inflow_below_the_floor_is_reported(air_curve, offset):
+    floor = ui.inflow_floor(air_curve, 1.45, 55.0, 0.025)["floor_beta"]
+    beta, calls = floor + offset, []
+
+    def build(incidence):
+        calls.append(incidence)
+        return _plate_rotor(beta - incidence)
+    if offset < 0:
+        with pytest.warns(ui.UniqueIncidenceWarning, match="lowest inflow angle this blade can impose"):
+            rotor, info = ui.solve_blade_incidence(build, 1.45, beta)
+        assert calls == [0.0] and info["applied"] is False and rotor["beta_inlet"] == beta
+        assert info["floor_beta"] == pytest.approx(floor, abs=1e-3)
+        assert info["floor_mismatch"] == pytest.approx(-offset, abs=1e-3)
+        assert "lowest inflow angle" in info["reason"]
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ui.UniqueIncidenceWarning)
+            rotor, info = ui.solve_blade_incidence(build, 1.45, beta)
+        assert info["applied"] is True and info["outside_bracket"] is False
+        assert info["beta_inflow"] == pytest.approx(beta, abs=5e-3)
+        assert rotor["beta_inlet"] == pytest.approx(beta - info["incidence"], abs=1e-12)
+
+
 def _project():
     from turbo_moc.configuration import project as model
     return model.set_design_mode(model.default_project("axial"), "stator_rotor")
@@ -102,6 +161,23 @@ def test_statistics_use_the_incidence_the_rotor_job_built_with(monkeypatch):
     assert performance["Unique incidence: Mach on the limiting characteristic [-]"] == 1.6
     inlet = next(item for item in stats["stations"] if item["station"] == "Rotor inlet (1)")
     assert inlet["tangential"] / inlet["meridional"] == pytest.approx(tan(radians(60.0)), rel=1e-10)
+
+
+def test_statistics_show_the_inflow_floor_when_unique_incidence_fails(monkeypatch):
+    from turbo_moc.app import design_statistics as statistics
+    monkeypatch.setattr(statistics, "rotor_radii", lambda config: (0.2, 0.2))
+    config = {"rotor_design": {"blade_type": "vortex", "incidence": 0.0, "incidence_model": "unique",
+                               "M_inlet": 1.5, "beta_inlet": 60.0},
+              "inlet_coupling": {"rotational_speed": {"type": "actual", "value": 3000.0}}}
+    result = {"beta_inlet": 60.0, "beta_outlet": -56.5, "M_inlet": 1.5, "M_outlet": 1.5, "incidence": 0.0,
+              "P0_rel": 5e5, "T0_rel": 450.0, "Q0_rel": float("nan"),
+              "unique_incidence": {"applied": False, "floor_beta": 62.4, "warnings": ["No unique incidence ..."]}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        stats = statistics.rotor_statistics({"machine": {"fluid_name": "Air"}}, {"id": "rotor_1"}, config, result)
+    performance = dict(stats["performance"])
+    assert performance["Unique incidence: lowest imposed inflow angle [deg]"] == 62.4
+    assert "Unique incidence: Mach on the limiting characteristic [-]" not in performance
 
 
 @pytest.fixture(scope="module")

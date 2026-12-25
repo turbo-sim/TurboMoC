@@ -88,6 +88,15 @@ physical leading-edge thickness equals the midspan value. Each section takes
 its natural pitch-to-chord ratio at the row pitch. The Kantrowitz starting
 check is evaluated for every section.
 
+With the unique-incidence model, a blade cannot impose an inflow angle below
+a floor. Below some metal angle, the limiting characteristic starts on the
+leading edge, and the imposed angle stops falling with the metal angle: it
+stays constant on a circular leading edge and has a shallow minimum on an
+elliptic one. A section whose design inflow angle lies below this floor has
+no unique incidence. It is built at zero incidence, and the **Checks** list
+gives the floor and the metal angle where it is reached. A thinner leading
+edge per unit pitch, or a lower relative Mach number, lowers the floor.
+
 ## Blending into the 3D blade
 
 The 3D mesh blends the hub, midspan and tip sections piecewise linearly in span

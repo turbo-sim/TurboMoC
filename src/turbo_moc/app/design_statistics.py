@@ -230,6 +230,10 @@ def rotor_statistics(project, row, config, result, stator=None):
                    ("Incidence, flow − metal [deg]", flow_angle - metal),
                    *([("Unique incidence: Mach on the limiting characteristic [-]", result["unique_incidence"]["M_E"])]
                      if (result.get("unique_incidence") or {}).get("applied") else []),
+                   # Not applied below the inflow floor (core.unique_incidence.inflow_floor): the lowest inflow angle
+                   *([("Unique incidence: lowest imposed inflow angle [deg]",
+                       result["unique_incidence"]["floor_beta"])]
+                     if "floor_beta" in (result.get("unique_incidence") or {}) else []),
                    ("Relative exit angle [deg]", result["beta_outlet"]),
                    # Limit load (Dixon & Hall 3.6): an axially supersonic exit cannot feel the outlet pressure. The CFD
                    # expands further past the TE (blockage, supersonic deviation): keep <= 0.9 (376 cases, 2026-12-02)
@@ -457,6 +461,8 @@ def panel(project, registry):
                     edges = None
                 rotor["performance"] += edge_rows(edges)
                 notes += manufacturing.check(edges, role)
+                # Unique incidence not applied (zero incidence) or outside the DOE bracket (IMPROVEMENTS item 19)
+                notes += [f"{role}: {text}" for text in (result.get("unique_incidence") or {}).get("warnings", [])]
                 absolute = rotor["triangles"]["inlet"]["U"] is not None
                 frame = "relative and absolute frames" if absolute else "relative frame"
                 kind = config["rotor_design"].get("blade_type", "vortex")

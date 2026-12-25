@@ -22,6 +22,7 @@ from scipy.optimize import brentq
 LE_ELLIPSE_RATIO = 3.2   # Paper LE ellipse a/b (Mushtaq et al.)
 MAX_MACH = 1.9           # Upper end of the paper's tabulated range of inflow Mach numbers
 DESIGN_BRACKET = (-8.0, 2.0)  # Metal angles scanned below / above the design flow angle [deg], as the DOE
+WIDE_BRACKET = (-25.0, 10.0)  # Scanned when DESIGN_BRACKET has no solution: a root outside it, or the inflow floor
 
 
 class Curve:
@@ -222,9 +223,9 @@ def leading_edge(rotor, ellipse_ratio=None, wedge=False):
     return float(rotor["blade"]["le_radius"]) / pitch, float(ellipse_ratio or 1.0)
 
 
-def design_incidence(curve, mach, beta, r_s, ratio=1.0, bracket=DESIGN_BRACKET, local_mach=True):
+def design_incidence(curve, mach, beta, r_s, ratio=1.0, bracket=DESIGN_BRACKET, local_mach=True, step=0.5):
     """Incidence i so that a blade at beta - i imposes the design inflow angle ``beta`` at ``mach``
-    (``make_doe.unique_incidence``: scan the metal angle in 0.5 deg steps, then brentq to 1e-3 deg).
+    (``make_doe.unique_incidence``: scan the metal angle in ``step`` deg steps, then brentq to 1e-3 deg).
 
     Returns {"incidence", "beta_metal", "beta_inflow", "M_E", "phi_E"}, or None when no metal angle in the bracket
     gives it (supersonic axial inflow, or the passage cannot pass the flow)."""
@@ -234,7 +235,7 @@ def design_incidence(curve, mach, beta, r_s, ratio=1.0, bracket=DESIGN_BRACKET, 
     def gap(metal):
         o = solve(curve, mach, metal, r_s, ratio=ratio, local_mach=local_mach)
         return float("nan") if o is None else o["beta"] - beta
-    grid = np.arange(beta + bracket[0], beta + bracket[1] + 0.01, 0.5)
+    grid = np.arange(beta + bracket[0], beta + bracket[1] + 0.01, step)
     values = [gap(x) for x in grid]
     for k in range(len(grid) - 1):
         if np.isfinite(values[k]) and np.isfinite(values[k + 1]) and values[k] * values[k + 1] <= 0:
@@ -245,8 +246,45 @@ def design_incidence(curve, mach, beta, r_s, ratio=1.0, bracket=DESIGN_BRACKET, 
     return None
 
 
+def inflow_floor(curve, mach, beta, r_s, ratio=1.0, bracket=WIDE_BRACKET, local_mach=True, step=1.0):
+    """Lowest inflow angle a blade can impose at ``mach`` over the metal angles beta + ``bracket``, or None.
+
+    Below some metal angle the limiting characteristic starts on the LE (phi_E > 0), and the imposed inflow angle
+    stops falling with the metal angle. On a circle (``ratio`` 1) it stays constant (a plateau, the circle is rotation
+    invariant); on the paper's 3.2 ellipse it has a shallow minimum near that metal angle and rises again below it.
+    A design inflow angle below this floor has no unique incidence for any metal angle (TurboExpo 2027 Cases 2-3
+    rotors at M_rel 1.29-1.59 with a 0.5 mm LE, 2026-12-24). Returns {"floor_beta", "floor_metal",
+    "floor_incidence", "floor_mismatch", "floor_plateau"}: ``floor_metal`` is the metal angle of the minimum (on a
+    circle the plateau edge, where phi_E reaches 0; every lower metal angle imposes the same angle), and
+    ``floor_mismatch`` = floor - beta (positive: the design inflow is below the floor).
+    """
+    found = []
+    for metal in np.arange(beta + bracket[0], beta + bracket[1] + 0.01, step):
+        o = solve(curve, mach, metal, r_s, ratio=ratio, local_mach=local_mach)
+        if o is not None:
+            found.append((float(metal), o))
+    if not found:
+        return None
+    k = min(range(len(found)), key=lambda index: found[index][1]["beta"])
+    metal, low = found[k][0], found[k][1]["beta"]
+    plateau = ratio == 1.0
+    if plateau:
+        metal, o = max(((m, o) for m, o in found if o["beta"] <= low + 0.01), key=lambda item: item[0])
+        metal += o["phiE"]  # The plateau ends where phi_E reaches 0
+    elif 0 < k < len(found) - 1 and found[k + 1][0] - found[k - 1][0] == 2 * step:
+        # Parabola through the minimum and its neighbours (the ellipse minimum is shallow)
+        lo, mid, hi = (found[index][1]["beta"] for index in (k - 1, k, k + 1))
+        curvature = lo - 2 * mid + hi
+        if curvature > 0:
+            shift = 0.5 * (lo - hi) / curvature
+            metal, low = metal + shift * step, mid - 0.25 * (lo - hi) * shift
+    return {"floor_beta": float(low), "floor_metal": float(metal), "floor_incidence": float(beta - metal),
+            "floor_mismatch": float(low - beta), "floor_plateau": plateau}
+
+
 class UniqueIncidenceWarning(UserWarning):
-    """``incidence_model: unique`` was requested but does not apply; the blade is built at zero incidence."""
+    """``incidence_model: unique``: the model does not apply (the blade is built at zero incidence), or its solution
+    lies outside the paper's DOE bracket (used)."""
 
 
 def solve_blade_incidence(build, mach, beta, ellipse_ratio=None, wedge=False, tolerance=0.01, passes=4):
@@ -256,7 +294,9 @@ def solve_blade_incidence(build, mach, beta, ellipse_ratio=None, wedge=False, to
     blade at metal angle beta - incidence. The LE thickness per unit pitch is read from the built blade, so the
     solve is repeated on the rebuilt blade until the incidence changes by less than ``tolerance`` [deg].
     Returns (rotor, info). ``info["applied"]`` is False, with a ``UniqueIncidenceWarning``, when the axial inflow is
-    supersonic or no metal angle in ``DESIGN_BRACKET`` gives the inflow; the blade is then the zero-incidence one."""
+    supersonic or no metal angle within ``WIDE_BRACKET`` gives the inflow; the blade is then the zero-incidence one,
+    and ``info`` holds the reason and the inflow floor (``inflow_floor``). A root found outside ``DESIGN_BRACKET``
+    is used, with a warning."""
     import warnings
     from turbo_moc.core.rotor_starting import relative_isentrope
     rotor, incidence = build(0.0), 0.0
@@ -271,13 +311,34 @@ def solve_blade_incidence(build, mach, beta, ellipse_ratio=None, wedge=False, to
     for _ in range(passes):
         r_s, ratio = leading_edge(rotor, ellipse_ratio, wedge)
         result = design_incidence(curve, mach, beta, r_s, ratio)
+        outside, floor = result is None, None
+        if outside:
+            # Not in the DOE bracket: the design inflow lies below the inflow floor, or the root is further out
+            floor = inflow_floor(curve, mach, beta, r_s, ratio)
+            if floor and floor["floor_mismatch"] < 0:
+                result = design_incidence(curve, mach, beta, r_s, ratio, bracket=WIDE_BRACKET, step=1.0)
         if result is None:
-            warnings.warn(f"No unique incidence for M {mach:.3f}, beta {beta:.2f} deg within metal angles "
-                          f"{DESIGN_BRACKET} deg of it; the blade is built at zero incidence.",
-                          UniqueIncidenceWarning, stacklevel=2)
-            return build(0.0) if incidence else rotor, dict(info, reason="no solution in the bracket")
+            if floor and floor["floor_mismatch"] >= 0:
+                reach = " and below" if floor["floor_plateau"] else ""
+                reason = (f"the lowest inflow angle this blade can impose is {floor['floor_beta']:.2f} deg, "
+                          f"{floor['floor_mismatch']:.2f} deg above the design inflow (at metal angle "
+                          f"{floor['floor_metal']:.2f} deg{reach}, incidence {floor['floor_incidence']:.2f} deg). A "
+                          "thinner leading edge per unit pitch or a lower relative Mach number lowers it")
+            elif floor is None:
+                reason = f"no metal angle within {WIDE_BRACKET} deg of it passes the flow"
+            else:
+                reason = (f"no metal angle within {WIDE_BRACKET} deg of it imposes it, although the lowest imposed "
+                          f"inflow angle is {floor['floor_beta']:.2f} deg (no sign change of the scanned mismatch)")
+            warnings.warn(f"No unique incidence for M {mach:.3f}, beta {beta:.2f} deg: {reason}; the blade is built "
+                          "at zero incidence.", UniqueIncidenceWarning, stacklevel=2)
+            return build(0.0) if incidence else rotor, dict(info, reason=reason, r_s=r_s, ellipse_ratio=ratio,
+                                                            **(floor or {}))
         change, incidence = result["incidence"] - incidence, result["incidence"]
         rotor = build(incidence)
         if abs(change) < tolerance:
             break
-    return rotor, dict(info, applied=True, r_s=r_s, ellipse_ratio=ratio, **result)
+    if outside:
+        warnings.warn(f"Unique incidence {incidence:.2f} deg for M {mach:.3f}, beta {beta:.2f} deg lies outside the "
+                      f"metal-angle bracket {DESIGN_BRACKET} deg of the paper's DOE.", UniqueIncidenceWarning,
+                      stacklevel=2)
+    return rotor, dict(info, applied=True, r_s=r_s, ellipse_ratio=ratio, outside_bracket=outside, **result)
